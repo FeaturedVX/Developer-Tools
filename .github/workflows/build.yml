@@ -7,10 +7,43 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Generate App Icons
+        run: |
+          mkdir -p Assets.xcassets/AppIcon.appiconset
+          cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images" : [
+              { "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" }
+            ],
+            "info" : { "author" : "xcode", "version" : 1 }
+          }
+          EOF
+
+          python3 - << 'EOF'
+          import zlib, struct
+
+          def make_png(w, h, r, g, b, path):
+              raw = b"".join(b"\x00" + bytes([r, g, b]) * w for _ in range(h))
+              def chunk(tag, data):
+                  return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+              ihdr = struct.pack("!IIBBBBB", w, h, 8, 2, 0, 0, 0)
+              with open(path, "wb") as f:
+                  f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+          icons = {
+              "AltIcon1": (128, 0, 255),
+              "AltIcon2": (0, 122, 255),
+              "AltIcon3": (52, 199, 89)
+          }
+          for name, (r, g, b) in icons.items():
+              make_png(120, 120, r, g, b, f"{name}@2x.png")
+              make_png(180, 180, r, g, b, f"{name}@3x.png")
+          EOF
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -20,8 +53,8 @@ jobs:
 
       - name: Build App
         run: |
-          xcodebuild -project StealthMenuApp.xcodeproj \
-            -scheme StealthMenuApp \
+          xcodebuild -project BlackTabMenu.xcodeproj \
+            -scheme BlackTabMenu \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
@@ -32,11 +65,11 @@ jobs:
       - name: Package IPA
         run: |
           mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/StealthMenuApp.app Payload/
-          zip -r StealthMenuApp.ipa Payload
+          cp -r build/Build/Products/Release-iphoneos/BlackTabMenu.app Payload/
+          zip -r BlackTabMenu.ipa Payload
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: StealthMenuApp-IPA
-          path: StealthMenuApp.ipa
+          name: BlackTabMenu-IPA
+          path: BlackTabMenu.ipa
