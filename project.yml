@@ -1,0 +1,38 @@
+name: BlackTabMenu
+options:
+  bundleIdPrefix: com.custom
+targets:
+  BlackTabMenu:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - AppMain.swift
+      - ContentView.swift
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Apps
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        CFBundleIcons:
+          CFBundleAlternateIcons:
+            AltIcon1:
+              CFBundleIconFiles:
+                - AltIcon1
+              UIPrerenderedIcon: false
+            AltIcon2:
+              CFBundleIconFiles:
+                - AltIcon2
+              UIPrerenderedIcon: false
+            AltIcon3:
+              CFBundleIconFiles:
+                - AltIcon3
+              UIPrerenderedIcon: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.custom.blacktabmenu
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
