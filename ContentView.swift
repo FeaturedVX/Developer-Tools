@@ -1326,15 +1326,7 @@ struct SettingsView: View {
     
     let iconPresets: [AppIconPreset] = [
         AppIconPreset(id: "Default", displayTitle: "Developer Tools", iconName: nil, assetFileName: nil, fallbackSymbol: "hammer.fill", fallbackColor: .purple),
-        AppIconPreset(id: "settings", displayTitle: "Settings", iconName: "settings", assetFileName: "settings.webp", fallbackSymbol: "gearshape.fill", fallbackColor: .gray),
-        AppIconPreset(id: "safari", displayTitle: "Safari", iconName: "safari", assetFileName: "safari.jpg", fallbackSymbol: "safari.fill", fallbackColor: .blue),
-        AppIconPreset(id: "applemusic", displayTitle: "Music", iconName: "applemusic", assetFileName: "applemusic.webp", fallbackSymbol: "music.note", fallbackColor: .pink),
-        AppIconPreset(id: "spotify", displayTitle: "Spotify", iconName: "spotify", assetFileName: "spotify.jpg", fallbackSymbol: "waveform", fallbackColor: .green),
-        AppIconPreset(id: "ayugram", displayTitle: "AyuGram", iconName: "ayugram", assetFileName: "ayugram.png", fallbackSymbol: "paperplane.fill", fallbackColor: .cyan),
-        AppIconPreset(id: "TrollStore", displayTitle: "TrollStore", iconName: "TrollStore", assetFileName: "TrollStore.webp", fallbackSymbol: "shippingbox.fill", fallbackColor: .indigo),
-        AppIconPreset(id: "dopamine", displayTitle: "Dopamine", iconName: "dopamine", assetFileName: "dopamine.jpg", fallbackSymbol: "bolt.fill", fallbackColor: .orange),
-        AppIconPreset(id: "scarlet", displayTitle: "Scarlet", iconName: "scarlet", assetFileName: "scarlet.jpg", fallbackSymbol: "flame.fill", fallbackColor: .red),
-        AppIconPreset(id: "sideloadly", displayTitle: "Sideloadly", iconName: "sideloadly", assetFileName: "sideloadly.png", fallbackSymbol: "arrow.down.app.fill", fallbackColor: .teal)
+        AppIconPreset(id: "sideloadly", displayTitle: "White", iconName: "sideloadly", assetFileName: "sideloadly.png", fallbackSymbol: "arrow.down.app.fill", fallbackColor: .teal)
     ]
     
     let accentOptions = ["purple", "blue", "green", "orange", "pink", "cyan", "red", "yellow", "mint", "teal", "indigo"]
