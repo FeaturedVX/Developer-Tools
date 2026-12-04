@@ -213,7 +213,7 @@ struct ContentView: View {
             
             CreditsView(l10n: l10n, accentColor: currentAccentColor)
                 .tabItem {
-                    Label(l10n.tabCredits, systemImage: "sparkles")
+                    Label(l10n.tabCredits, systemImage: "start.fill")
                 }
                 .tag(3)
         }
