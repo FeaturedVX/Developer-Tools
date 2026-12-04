@@ -210,6 +210,12 @@ struct ContentView: View {
                     Label(l10n.tabSettings, systemImage: "gearshape.fill")
                 }
                 .tag(2)
+            
+            CreditsView(l10n: l10n, accentColor: currentAccentColor)
+                .tabItem {
+                    Label(l10n.tabCredits, systemImage: "star.fill")
+                }
+                .tag(3)
         }
         .id(appThemeID) // rebuild bars when the theme changes
         .accentColor(currentAccentColor)
@@ -2186,6 +2192,253 @@ struct PDFViewerScreen: View {
     }
 }
 
+// MARK: - 2. Sandbox Tools View
+struct SandboxTool: Identifiable {
+    let id: String
+    let title: String
+    let group: Int
+    let run: (String) -> String
+}
+
+enum SandboxToolbox {
+    static func hex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
+        bytes.map { String(format: "%02x", $0) }.joined()
+    }
+    
+    static func base64URLDecode(_ s: String) -> Data? {
+        var str = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while str.count % 4 != 0 { str += "=" }
+        return Data(base64Encoded: str)
+    }
+    
+    static func pretty(_ data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data),
+              let out = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else { return nil }
+        return String(data: out, encoding: .utf8)
+    }
+    
+    static let all: [SandboxTool] = [
+        // Group 0 — Encode / decode
+        SandboxTool(id: "b64e", title: "Base64 Enc", group: 0) { Data($0.utf8).base64EncodedString() },
+        SandboxTool(id: "b64d", title: "Base64 Dec", group: 0) { input in
+            if let data = Data(base64Encoded: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+               let str = String(data: data, encoding: .utf8) { return str }
+            return "Invalid Base64"
+        },
+        SandboxTool(id: "urle", title: "URL Encode", group: 0) { $0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "" },
+        SandboxTool(id: "urld", title: "URL Decode", group: 0) { $0.removingPercentEncoding ?? "Invalid URL encoding" },
+        SandboxTool(id: "hexe", title: "Hex Dump", group: 0) { Data($0.utf8).map { String(format: "%02X", $0) }.joined(separator: " ") },
+        SandboxTool(id: "hexd", title: "Hex → Text", group: 0) { input in
+            let clean = input.filter { $0.isHexDigit }
+            guard clean.count % 2 == 0, !clean.isEmpty else { return "Invalid hex" }
+            var bytes: [UInt8] = []
+            var idx = clean.startIndex
+            while idx < clean.endIndex {
+                let next = clean.index(idx, offsetBy: 2)
+                guard let b = UInt8(clean[idx..<next], radix: 16) else { return "Invalid hex" }
+                bytes.append(b)
+                idx = next
+            }
+            return String(decoding: bytes, as: UTF8.self)
+        },
+        SandboxTool(id: "bin", title: "Text → Binary", group: 0) { input in
+            Data(input.utf8).map { String($0, radix: 2).leftPad(8) }.joined(separator: " ")
+        },
+        SandboxTool(id: "htmle", title: "HTML Escape", group: 0) { input in
+            input.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+                .replacingOccurrences(of: "'", with: "&#39;")
+        },
+        SandboxTool(id: "htmld", title: "HTML Unescape", group: 0) { input in
+            input.replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&#39;", with: "'")
+                .replacingOccurrences(of: "&amp;", with: "&")
+        },
+        
+        // Group 1 — JSON / data
+        SandboxTool(id: "jsonp", title: "JSON Pretty", group: 1) { input in
+            if let data = input.data(using: .utf8), let str = SandboxToolbox.pretty(data) { return str }
+            return "Invalid JSON"
+        },
+        SandboxTool(id: "jsonm", title: "JSON Minify", group: 1) { input in
+            if let data = input.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data),
+               let out = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+               let str = String(data: out, encoding: .utf8) { return str }
+            return "Invalid JSON"
+        },
+        SandboxTool(id: "jwt", title: "JWT Decode", group: 1) { input in
+            let parts = input.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".").map(String.init)
+            guard parts.count >= 2,
+                  let h = SandboxToolbox.base64URLDecode(parts[0]), let p = SandboxToolbox.base64URLDecode(parts[1]) else { return "Invalid JWT" }
+            return "HEADER:\n\(SandboxToolbox.pretty(h) ?? String(decoding: h, as: UTF8.self))\n\nPAYLOAD:\n\(SandboxToolbox.pretty(p) ?? String(decoding: p, as: UTF8.self))"
+        },
+        SandboxTool(id: "ts", title: "Timestamp ⇄ Date", group: 1) { input in
+            let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            let iso = ISO8601DateFormatter()
+            if trimmed.isEmpty {
+                let now = Date()
+                return "\(Int(now.timeIntervalSince1970))\n\(iso.string(from: now))"
+            }
+            if let value = Double(trimmed) {
+                let seconds = value > 100_000_000_000 ? value / 1000 : value
+                return iso.string(from: Date(timeIntervalSince1970: seconds))
+            }
+            if let date = iso.date(from: trimmed) { return "\(Int(date.timeIntervalSince1970))" }
+            return "Use Unix time or ISO-8601 (2026-01-31T12:00:00Z)"
+        },
+        
+        // Group 2 — Hashes
+        SandboxTool(id: "md5", title: "MD5", group: 2) { SandboxToolbox.hex(Insecure.MD5.hash(data: Data($0.utf8))) },
+        SandboxTool(id: "sha1", title: "SHA-1", group: 2) { SandboxToolbox.hex(Insecure.SHA1.hash(data: Data($0.utf8))) },
+        SandboxTool(id: "sha256", title: "SHA-256", group: 2) { SandboxToolbox.hex(SHA256.hash(data: Data($0.utf8))) },
+        SandboxTool(id: "sha512", title: "SHA-512", group: 2) { SandboxToolbox.hex(SHA512.hash(data: Data($0.utf8))) },
+        
+        // Group 3 — Text
+        SandboxTool(id: "upper", title: "UPPERCASE", group: 3) { $0.uppercased() },
+        SandboxTool(id: "lower", title: "lowercase", group: 3) { $0.lowercased() },
+        SandboxTool(id: "cap", title: "Capitalize", group: 3) { $0.capitalized },
+        SandboxTool(id: "rev", title: "Reverse", group: 3) { String($0.reversed()) },
+        SandboxTool(id: "sort", title: "Sort Lines", group: 3) { input in
+            input.components(separatedBy: "\n").sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.joined(separator: "\n")
+        },
+        SandboxTool(id: "uniq", title: "Unique Lines", group: 3) { input in
+            var seen = Set<String>()
+            return input.components(separatedBy: "\n").filter { seen.insert($0).inserted }.joined(separator: "\n")
+        },
+        SandboxTool(id: "trim", title: "Trim Spaces", group: 3) { input in
+            input.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n")
+        },
+        SandboxTool(id: "count", title: "Count", group: 3) { input in
+            let words = input.split { $0.isWhitespace || $0.isNewline }.count
+            let lines = input.isEmpty ? 0 : input.components(separatedBy: "\n").count
+            return "Characters: \(input.count)\nWords: \(words)\nLines: \(lines)\nBytes (UTF-8): \(input.utf8.count)"
+        },
+        
+        // Group 4 — Generators
+        SandboxTool(id: "uuid", title: "UUID", group: 4) { _ in UUID().uuidString },
+        SandboxTool(id: "pass", title: "Password 20", group: 4) { _ in
+            let chars = Array("abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*-_=+")
+            return String((0..<20).map { _ in chars.randomElement()! })
+        },
+        SandboxTool(id: "rand", title: "Random 1–100", group: 4) { _ in String(Int.random(in: 1...100)) }
+    ]
+}
+
+private extension String {
+    func leftPad(_ length: Int) -> String {
+        count >= length ? self : String(repeating: "0", count: length - count) + self
+    }
+}
+
+struct SandboxToolsView: View {
+    let l10n: L10n
+    let accentColor: Color
+    
+    @Environment(\.appTheme) private var theme
+    
+    @State private var inputText = ""
+    @State private var outputText = ""
+    
+    private var groupTitles: [String] {
+        [l10n.t("Encode / Decode", "Кодирование"),
+         l10n.t("JSON & data", "JSON и данные"),
+         l10n.t("Hashes", "Хеши"),
+         l10n.t("Text", "Текст"),
+         l10n.t("Generators", "Генераторы")]
+    }
+    
+    var body: some View {
+        NavigationView {
+            Form {
+                themedInput
+                
+                ForEach(0..<groupTitles.count, id: \.self) { group in
+                    Section(header: Text(groupTitles[group])) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
+                            ForEach(SandboxToolbox.all.filter { $0.group == group }) { tool in
+                                Button {
+                                    outputText = tool.run(inputText)
+                                    Haptics.tap()
+                                } label: {
+                                    Text(tool.title)
+                                        .font(.footnote.weight(.medium))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9)
+                                        .background(accentColor.opacity(0.15))
+                                        .foregroundColor(accentColor)
+                                        .cornerRadius(9)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .listRowBackground(theme.rowBackground)
+                }
+                
+                Section(header: Text(l10n.outputLabel)) {
+                    TextEditor(text: $outputText)
+                        .frame(height: 140)
+                        .font(.system(size: 13, design: .monospaced))
+                    
+                    HStack {
+                        Button(l10n.copyOutput) {
+                            UIPasteboard.general.string = outputText
+                            Haptics.success()
+                        }
+                        .foregroundColor(accentColor)
+                        .buttonStyle(.borderless)
+                        
+                        Spacer()
+                        
+                        Button(l10n.t("Use as input", "В ввод")) {
+                            inputText = outputText
+                            outputText = ""
+                        }
+                        .foregroundColor(accentColor)
+                        .buttonStyle(.borderless)
+                        
+                        Spacer()
+                        
+                        Button(l10n.clearAll, role: .destructive) {
+                            inputText = ""
+                            outputText = ""
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .listRowBackground(theme.rowBackground)
+            }
+            .themedScroll(theme)
+            .navigationTitle(l10n.sandboxTitle)
+        }
+        .navigationViewStyle(.stack)
+    }
+    
+    private var themedInput: some View {
+        Section(header: Text(l10n.inputLabel)) {
+            TextEditor(text: $inputText)
+                .frame(height: 110)
+                .font(.system(size: 13, design: .monospaced))
+                .autocapitalization(.none)
+            
+            Button(l10n.t("Paste from clipboard", "Вставить из буфера")) {
+                inputText = UIPasteboard.general.string ?? ""
+            }
+            .foregroundColor(accentColor)
+            .buttonStyle(.borderless)
+        }
+        .listRowBackground(theme.rowBackground)
+    }
+}
+
 // MARK: - 3. Settings View (with Language Switcher & Icon Presets)
 struct SettingsView: View {
     let l10n: L10n
@@ -2436,14 +2689,6 @@ struct SettingsView: View {
                         showAlert = true
                     }
                 }
-                
-                // 10. Credits (moved here from separate tab)
-                Section {
-                    CreditsContent(l10n: l10n, accentColor: accentColor)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
-                        .listRowBackground(Color.clear)
-                }
-                .listRowBackground(theme.rowBackground)
             }
             .themedScroll(theme)
             .navigationTitle(l10n.settingsTitle)
@@ -2512,92 +2757,99 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - 4. Credits Content (embeddable, no NavigationView)
-struct CreditsContent: View {
+// MARK: - 4. Credits Tab
+struct CreditsView: View {
     let l10n: L10n
     let accentColor: Color
     
     var body: some View {
-        VStack(spacing: 20) {
-            // Header Banner
-            VStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22)
-                        .fill(accentColor.opacity(0.2))
-                        .frame(width: 84, height: 84)
-                    Image(systemName: "chevron.left.forwardslash.chevron.right")
-                        .font(.system(size: 36, weight: .bold))
-                        .foregroundColor(accentColor)
+        NavigationView {
+            ScrollView {
+                VStack(spacing: 20) {
+                    // Header Banner
+                    VStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 22)
+                                .fill(accentColor.opacity(0.2))
+                                .frame(width: 84, height: 84)
+                            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                .font(.system(size: 36, weight: .bold))
+                                .foregroundColor(accentColor)
+                        }
+                        
+                        Text("Developer Tools")
+                            .font(.title.bold())
+                        
+                        Text("v2.0 • iOS Utility Suite")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.top, 20)
+                    
+                    // About Section
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(l10n.aboutAppHeader)
+                            .font(.headline)
+                            .foregroundColor(accentColor)
+                        
+                        Text(l10n.aboutAppDesc)
+                            .font(.subheadline)
+                            .foregroundColor(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                    .background(Color(UIColor.secondarySystemGroupedBackground))
+                    .cornerRadius(16)
+                    
+                    // Features Section
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(l10n.featuresHeader)
+                            .font(.headline)
+                            .foregroundColor(accentColor)
+                        
+                        FeatureRow(icon: "doc.text.fill", text: l10n.feature1, color: accentColor)
+                        FeatureRow(icon: "globe", text: l10n.feature2, color: accentColor)
+                        FeatureRow(icon: "archivebox.fill", text: l10n.feature3, color: accentColor)
+                        FeatureRow(icon: "play.rectangle.fill", text: l10n.feature4, color: accentColor)
+                        FeatureRow(icon: "terminal.fill", text: l10n.feature5, color: accentColor)
+                        FeatureRow(icon: "photo.on.rectangle.angled", text: l10n.t("Photo viewer: zoom, swipe, GIF, HEIC, WebP, slideshow", "Просмотр фото: зум, свайп, GIF, HEIC, WebP, слайдшоу"), color: accentColor)
+                        FeatureRow(icon: "music.note.list", text: l10n.t("Audio player with playlist, shuffle, repeat, speed and lock-screen controls", "Аудиоплеер: плейлист, перемешивание, повтор, скорость, управление с экрана блокировки"), color: accentColor)
+                        FeatureRow(icon: "shippingbox.fill", text: l10n.t("Open ZIP / IPA as archives, browse inside, preview and extract", "ZIP / IPA открываются как архивы: просмотр внутри, превью и распаковка"), color: accentColor)
+                        FeatureRow(icon: "paintpalette.fill", text: l10n.t("10 interface themes and a custom accent color", "10 тем интерфейса и свой акцентный цвет"), color: accentColor)
+                        FeatureRow(icon: "square.grid.2x2.fill", text: l10n.t("Grid with thumbnails, sorting, recursive search, favorites, move / copy / share", "Сетка с миниатюрами, сортировка, поиск, избранное, перемещение / копирование / отправка"), color: accentColor)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                    .background(Color(UIColor.secondarySystemGroupedBackground))
+                    .cornerRadius(16)
+                    
+                    // Developer Card
+                    VStack(spacing: 8) {
+                        Text(l10n.developerHeader.uppercased())
+                            .font(.caption.bold())
+                            .foregroundColor(.secondary)
+                        
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.crop.circle.badge.checkmark")
+                                .font(.title2)
+                                .foregroundColor(accentColor)
+                            Text("\(l10n.madeByText) Featured")
+                                .font(.headline)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                    .background(Color(UIColor.secondarySystemGroupedBackground))
+                    .cornerRadius(16)
                 }
-                
-                Text("Developer Tools")
-                    .font(.title.bold())
-                
-                Text("v2.0 • iOS Utility Suite")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                .padding(.horizontal)
+                .padding(.bottom, 24)
             }
-            .padding(.top, 20)
-            
-            // About Section
-            VStack(alignment: .leading, spacing: 10) {
-                Text(l10n.aboutAppHeader)
-                    .font(.headline)
-                    .foregroundColor(accentColor)
-                
-                Text(l10n.aboutAppDesc)
-                    .font(.subheadline)
-                    .foregroundColor(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
-            .background(Color(UIColor.secondarySystemGroupedBackground))
-            .cornerRadius(16)
-            
-            // Features Section
-            VStack(alignment: .leading, spacing: 12) {
-                Text(l10n.featuresHeader)
-                    .font(.headline)
-                    .foregroundColor(accentColor)
-                
-                FeatureRow(icon: "doc.text.fill", text: l10n.feature1, color: accentColor)
-                FeatureRow(icon: "globe", text: l10n.feature2, color: accentColor)
-                FeatureRow(icon: "archivebox.fill", text: l10n.feature3, color: accentColor)
-                FeatureRow(icon: "play.rectangle.fill", text: l10n.feature4, color: accentColor)
-                FeatureRow(icon: "terminal.fill", text: l10n.feature5, color: accentColor)
-                FeatureRow(icon: "photo.on.rectangle.angled", text: l10n.t("Photo viewer: zoom, swipe, GIF, HEIC, WebP, slideshow", "Просмотр фото: зум, свайп, GIF, HEIC, WebP, слайдшоу"), color: accentColor)
-                FeatureRow(icon: "music.note.list", text: l10n.t("Audio player with playlist, shuffle, repeat, speed and lock-screen controls", "Аудиоплеер: плейлист, перемешивание, повтор, скорость, управление с экрана блокировки"), color: accentColor)
-                FeatureRow(icon: "shippingbox.fill", text: l10n.t("Open ZIP / IPA as archives, browse inside, preview and extract", "ZIP / IPA открываются как архивы: просмотр внутри, превью и распаковка"), color: accentColor)
-                FeatureRow(icon: "paintpalette.fill", text: l10n.t("10 interface themes and a custom accent color", "10 тем интерфейса и свой акцентный цвет"), color: accentColor)
-                FeatureRow(icon: "square.grid.2x2.fill", text: l10n.t("Grid with thumbnails, sorting, recursive search, favorites, move / copy / share", "Сетка с миниатюрами, сортировка, поиск, избранное, перемещение / копирование / отправка"), color: accentColor)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
-            .background(Color(UIColor.secondarySystemGroupedBackground))
-            .cornerRadius(16)
-            
-            // Developer Card
-            VStack(spacing: 8) {
-                Text(l10n.developerHeader.uppercased())
-                    .font(.caption.bold())
-                    .foregroundColor(.secondary)
-                
-                HStack(spacing: 8) {
-                    Image(systemName: "person.crop.circle.badge.checkmark")
-                        .font(.title2)
-                        .foregroundColor(accentColor)
-                    Text("\(l10n.madeByText) Featured")
-                        .font(.headline)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding()
-            .background(Color(UIColor.secondarySystemGroupedBackground))
-            .cornerRadius(16)
+            .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
+            .navigationTitle(l10n.creditsTitle)
         }
-        .padding(.horizontal)
-        .padding(.bottom, 24)
+        .navigationViewStyle(.stack)
     }
 }
 
@@ -2607,172 +2859,518 @@ struct FeatureRow: View {
     let color: Color
     
     var body: some View {
-        HStack(alignment:struct FeatureRow: View {
-    let icon: String
-    let text: String
-    let color: Color
-    
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 14))
                 .foregroundColor(color)
-                .frame(width: 20)
+                .frame(width: 22)
             Text(text)
                 .font(.subheadline)
                 .foregroundColor(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
         }
     }
 }
 
-// MARK: - Item Info View
+// MARK: - ======================= EXTENSIONS (v2) =======================
+
+// MARK: - Localization shortcut
+extension L10n {
+    func t(_ en: String, _ ru: String) -> String { isRu ? ru : en }
+}
+
+// MARK: - File kinds & item helpers
+enum FileKind: Hashable {
+    case folder, image, video, audio, archive, pdf, html, text
+}
+
+enum FileTypes {
+    static let image: Set<String> = ["jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tiff", "tif", "ico", "dng", "jp2", "avif"]
+    static let video: Set<String> = ["mp4", "mov", "m4v", "3gp", "3g2", "avi", "mkv", "webm", "mpg", "mpeg"]
+    static let audio: Set<String> = ["mp3", "m4a", "wav", "aac", "flac", "caf", "aif", "aiff", "m4b", "amr", "ogg", "opus", "mp2"]
+    static let archive: Set<String> = ["zip", "ipa", "jar", "apk"]
+    
+    static func kind(forExtension ext: String, isDirectory: Bool = false) -> FileKind {
+        if isDirectory { return .folder }
+        let e = ext.lowercased()
+        if image.contains(e) { return .image }
+        if video.contains(e) { return .video }
+        if audio.contains(e) { return .audio }
+        if archive.contains(e) { return .archive }
+        if e == "pdf" { return .pdf }
+        if ["html", "htm", "svg"].contains(e) { return .html }
+        return .text
+    }
+}
+
+extension WorkspaceItem {
+    var kind: FileKind { FileTypes.kind(forExtension: fileExtension, isDirectory: isDirectory) }
+    
+    var iconName: String {
+        switch kind {
+        case .folder: return "folder.fill"
+        case .image: return "photo.fill"
+        case .video: return "film.fill"
+        case .audio: return "music.note"
+        case .archive: return "archivebox.fill"
+        case .pdf: return "doc.richtext.fill"
+        case .html: return "globe"
+        case .text:
+            switch fileExtension {
+            case "swift": return "swift"
+            case "json", "plist", "xml": return "curlybraces"
+            default: return "doc.text.fill"
+            }
+        }
+    }
+    
+    var iconColor: Color {
+        switch kind {
+        case .folder: return .blue
+        case .image: return .teal
+        case .video, .audio: return .orange
+        case .archive: return .yellow
+        case .pdf: return .red
+        case .html: return .purple
+        case .text:
+            switch fileExtension {
+            case "swift": return .red
+            case "json", "plist": return .green
+            default: return .secondary
+            }
+        }
+    }
+    
+    var kindBadge: String? {
+        switch kind {
+        case .image: return "IMAGE"
+        case .video: return "VIDEO"
+        case .audio: return "AUDIO"
+        case .archive: return "ARCHIVE"
+        case .pdf: return "PDF"
+        default: return nil
+        }
+    }
+    
+    var trailingIcon: String {
+        switch kind {
+        case .audio, .video: return "play.circle.fill"
+        case .image: return "eye"
+        case .archive: return "archivebox"
+        default: return "chevron.right"
+        }
+    }
+}
+
+// MARK: - Interface themes
+struct AppTheme: Identifiable, Equatable {
+    let id: String
+    let nameEn: String
+    let nameRu: String
+    let background: Color
+    let card: Color
+    let scheme: ColorScheme?
+    let isCustom: Bool
+    
+    var rowBackground: Color? { isCustom ? card : nil }
+    
+    func title(_ l10n: L10n) -> String { l10n.isRu ? nameRu : nameEn }
+    
+    static let standard = AppTheme(
+        id: "default", nameEn: "Default", nameRu: "Стандарт",
+        background: Color(UIColor.systemGroupedBackground),
+        card: Color(UIColor.secondarySystemGroupedBackground),
+        scheme: nil, isCustom: false
+    )
+    
+    static let all: [AppTheme] = [
+        standard,
+        AppTheme(id: "graphite", nameEn: "Graphite", nameRu: "Графит", background: Color(hexValue: 0x1C1C1E), card: Color(hexValue: 0x2C2C2E), scheme: .dark, isCustom: true),
+        AppTheme(id: "midnight", nameEn: "Midnight", nameRu: "Полночь", background: Color(hexValue: 0x0B1020), card: Color(hexValue: 0x151B33), scheme: .dark, isCustom: true),
+        AppTheme(id: "amoled", nameEn: "AMOLED", nameRu: "AMOLED", background: Color(hexValue: 0x000000), card: Color(hexValue: 0x101010), scheme: .dark, isCustom: true),
+        AppTheme(id: "ocean", nameEn: "Ocean", nameRu: "Океан", background: Color(hexValue: 0x06202B), card: Color(hexValue: 0x0B3445), scheme: .dark, isCustom: true),
+        AppTheme(id: "forest", nameEn: "Forest", nameRu: "Лес", background: Color(hexValue: 0x0D1F17), card: Color(hexValue: 0x16322A), scheme: .dark, isCustom: true),
+        AppTheme(id: "sunset", nameEn: "Sunset", nameRu: "Закат", background: Color(hexValue: 0x2A1020), card: Color(hexValue: 0x3D1A2E), scheme: .dark, isCustom: true),
+        AppTheme(id: "paper", nameEn: "Paper", nameRu: "Бумага", background: Color(hexValue: 0xF6F1E7), card: Color(hexValue: 0xFFFFFF), scheme: .light, isCustom: true),
+        AppTheme(id: "mint", nameEn: "Mint", nameRu: "Мята", background: Color(hexValue: 0xE8F5EE), card: Color(hexValue: 0xFFFFFF), scheme: .light, isCustom: true),
+        AppTheme(id: "lavender", nameEn: "Lavender", nameRu: "Лаванда", background: Color(hexValue: 0xEFEAF8), card: Color(hexValue: 0xFFFFFF), scheme: .light, isCustom: true)
+    ]
+    
+    static func byID(_ id: String) -> AppTheme {
+        all.first(where: { $0.id == id }) ?? standard
+    }
+}
+
+private struct AppThemeKey: EnvironmentKey {
+    static let defaultValue: AppTheme = .standard
+}
+
+extension EnvironmentValues {
+    var appTheme: AppTheme {
+        get { self[AppThemeKey.self] }
+        set { self[AppThemeKey.self] = newValue }
+    }
+}
+
+struct ThemedScrollBackground: ViewModifier {
+    let theme: AppTheme
+    
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if theme.isCustom {
+            if #available(iOS 16.0, *) {
+                content
+                    .scrollContentBackground(.hidden)
+                    .background(theme.background.ignoresSafeArea())
+            } else {
+                content.background(theme.background.ignoresSafeArea())
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func themedScroll(_ theme: AppTheme) -> some View {
+        modifier(ThemedScrollBackground(theme: theme))
+    }
+}
+
+enum ThemeAppearance {
+    static func apply(_ theme: AppTheme) {
+        let nav = UINavigationBarAppearance()
+        let tab = UITabBarAppearance()
+        if theme.isCustom {
+            nav.configureWithOpaqueBackground()
+            nav.backgroundColor = UIColor(theme.background)
+            tab.configureWithOpaqueBackground()
+            tab.backgroundColor = UIColor(theme.card)
+            UITableView.appearance().backgroundColor = .clear
+        } else {
+            nav.configureWithDefaultBackground()
+            tab.configureWithDefaultBackground()
+            UITableView.appearance().backgroundColor = nil
+        }
+        UINavigationBar.appearance().standardAppearance = nav
+        UINavigationBar.appearance().compactAppearance = nav
+        UINavigationBar.appearance().scrollEdgeAppearance = nav
+        UITabBar.appearance().standardAppearance = tab
+        UITabBar.appearance().scrollEdgeAppearance = tab
+    }
+}
+
+extension Color {
+    init(hexValue: UInt32) {
+        self.init(
+            .sRGB,
+            red: Double((hexValue >> 16) & 0xFF) / 255,
+            green: Double((hexValue >> 8) & 0xFF) / 255,
+            blue: Double(hexValue & 0xFF) / 255,
+            opacity: 1
+        )
+    }
+    
+    init?(hex: String) {
+        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") { s.removeFirst() }
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        self.init(hexValue: v)
+    }
+    
+    var hexString: String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
+    }
+}
+
+// MARK: - Haptics
+enum Haptics {
+    static var enabled: Bool {
+        UserDefaults.standard.object(forKey: "hapticsEnabled") as? Bool ?? true
+    }
+    static func tap() {
+        guard enabled else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+    static func select() {
+        guard enabled else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+    static func success() {
+        guard enabled else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+}
+
+// MARK: - File utils
+enum FileUtils {
+    static func uniqueURL(in dir: URL, name: String) -> URL {
+        let fm = FileManager.default
+        var candidate = dir.appendingPathComponent(name)
+        if !fm.fileExists(atPath: candidate.path) { return candidate }
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var n = 2
+        while true {
+            let newName = ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"
+            candidate = dir.appendingPathComponent(newName)
+            if !fm.fileExists(atPath: candidate.path) { return candidate }
+            n += 1
+        }
+    }
+    
+    static func previewsDirectory() -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Previews", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+    
+    static func clearCaches() {
+        try? FileManager.default.removeItem(at: FileManager.default.temporaryDirectory.appendingPathComponent("Previews"))
+        ThumbnailCache.shared.clear()
+    }
+    
+    static func freeDiskSpace() -> String {
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+        if let bytes = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage {
+            return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        }
+        return "—"
+    }
+    
+    static func folderStats(_ url: URL) -> (count: Int, bytes: Int64) {
+        guard let en = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey]) else { return (0, 0) }
+        var count = 0
+        var total: Int64 = 0
+        for case let u as URL in en {
+            let v = try? u.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+            if v?.isDirectory != true {
+                count += 1
+                total += Int64(v?.fileSize ?? 0)
+            }
+        }
+        return (count, total)
+    }
+}
+
+// MARK: - Image loading & thumbnails
+enum ImageLoader {
+    static func downsample(url: URL, maxPixel: CGFloat) -> UIImage? {
+        let srcOpts = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, srcOpts) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+    
+    static func animatedGIF(url: URL) -> UIImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let count = CGImageSourceGetCount(src)
+        guard count > 1 else { return nil }
+        var frames: [UIImage] = []
+        var duration = 0.0
+        for i in 0..<min(count, 200) {
+            guard let cg = CGImageSourceCreateImageAtIndex(src, i, nil) else { continue }
+            frames.append(UIImage(cgImage: cg))
+            let props = CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any]
+            let gif = props?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+            var delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
+            if delay < 0.02 { delay = 0.1 }
+            duration += delay
+        }
+        return UIImage.animatedImage(with: frames, duration: duration)
+    }
+    
+    static func load(url: URL) -> UIImage? {
+        if url.pathExtension.lowercased() == "gif", let animated = animatedGIF(url: url) { return animated }
+        return downsample(url: url, maxPixel: 4096) ?? UIImage(contentsOfFile: url.path)
+    }
+}
+
+final class ThumbnailCache {
+    static let shared = ThumbnailCache()
+    private let cache = NSCache<NSString, UIImage>()
+    
+    func clear() { cache.removeAllObjects() }
+    
+    func thumbnail(for item: WorkspaceItem, pixel: CGFloat) async -> UIImage? {
+        guard item.kind == .image || item.kind == .video else { return nil }
+        let key = "\(item.url.path)|\(item.modifiedDate.timeIntervalSince1970)|\(Int(pixel))" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let url = item.url
+        let isVideo = item.kind == .video
+        let image: UIImage? = await Task.detached(priority: .utility) { () -> UIImage? in
+            if isVideo {
+                let asset = AVURLAsset(url: url)
+                let gen = AVAssetImageGenerator(asset: asset)
+                gen.appliesPreferredTrackTransform = true
+                gen.maximumSize = CGSize(width: pixel, height: pixel)
+                for seconds in [1.0, 0.0] {
+                    if let cg = try? gen.copyCGImage(at: CMTime(seconds: seconds, preferredTimescale: 600), actualTime: nil) {
+                        return UIImage(cgImage: cg)
+                    }
+                }
+                return nil
+            }
+            return ImageLoader.downsample(url: url, maxPixel: pixel)
+        }.value
+        if let image = image { cache.setObject(image, forKey: key) }
+        return image
+    }
+}
+
+struct ThumbnailView: View {
+    let item: WorkspaceItem
+    let side: CGFloat
+    let pixel: CGFloat
+    @State private var image: UIImage?
+    
+    var body: some View {
+        ZStack {
+            if let image = image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: side, height: side)
+                    .clipped()
+                if item.kind == .video {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: side * 0.28))
+                        .foregroundColor(.white)
+                        .shadow(radius: 2)
+                }
+            } else {
+                RoundedRectangle(cornerRadius: side * 0.2)
+                    .fill(item.iconColor.opacity(0.14))
+                Image(systemName: item.iconName)
+                    .font(.system(size: side * 0.45))
+                    .foregroundColor(item.iconColor)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: side * 0.2))
+        .task(id: item.url) {
+            image = await ThumbnailCache.shared.thumbnail(for: item, pixel: pixel)
+        }
+    }
+}
+
+// MARK: - Share sheet
+struct ShareItems: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+}
+
+struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+// MARK: - Item info (with checksums)
 struct ItemInfoView: View {
     let item: WorkspaceItem
     let l10n: L10n
     let accentColor: Color
     @Environment(\.dismiss) private var dismiss
     
+    @State private var md5 = ""
+    @State private var sha256 = ""
+    @State private var computing = false
+    @State private var folderSummary = ""
+    
     var body: some View {
         NavigationView {
-            List {
+            Form {
                 Section {
-                    HStack {
-                        Spacer()
-                        ThumbnailView(item: item, side: 80, pixel: 300)
-                        Spacer()
+                    row(l10n.t("Name", "Имя"), item.name)
+                    row(l10n.t("Type", "Тип"), item.isDirectory ? l10n.t("Folder", "Папка") : (item.fileExtension.isEmpty ? "—" : item.fileExtension.uppercased()))
+                    if item.isDirectory {
+                        row(l10n.t("Contents", "Содержимое"), folderSummary.isEmpty ? "…" : folderSummary)
+                    } else {
+                        row(l10n.t("Size", "Размер"), "\(item.formattedSize) (\(item.size) B)")
                     }
-                    .listRowBackground(Color.clear)
+                    row(l10n.t("Modified", "Изменён"), item.modifiedDate.formatted(date: .abbreviated, time: .standard))
+                    row(l10n.t("Path", "Путь"), item.url.path)
                 }
                 
-                Section(header: Text(l10n.infoTitle)) {
-                    infoRow(l10n.t("Name", "Имя"), item.name)
-                    infoRow(l10n.t("Type", "Тип"), item.isDirectory ? l10n.t("Folder", "Папка") : (item.fileExtension.isEmpty ? "—" : item.fileExtension.uppercased()))
-                    infoRow(l10n.t("Size", "Размер"), item.formattedSize)
-                    infoRow(l10n.t("Modified", "Изменён"), item.modifiedDate.formatted(date: .abbreviated, time: .shortened))
-                    infoRow(l10n.t("Path", "Путь"), item.url.path)
+                if !item.isDirectory {
+                    Section(header: Text(l10n.t("Checksums", "Контрольные суммы"))) {
+                        if computing {
+                            ProgressView()
+                        } else if sha256.isEmpty {
+                            Button(l10n.t("Calculate MD5 / SHA-256", "Посчитать MD5 / SHA-256")) { computeHashes() }
+                                .foregroundColor(accentColor)
+                        } else {
+                            row("MD5", md5)
+                            row("SHA-256", sha256)
+                            Button(l10n.t("Copy SHA-256", "Копировать SHA-256")) { UIPasteboard.general.string = sha256 }
+                                .foregroundColor(accentColor)
+                        }
+                    }
                 }
             }
-            .navigationTitle(item.name)
+            .navigationTitle(l10n.infoTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(l10n.done) { dismiss() }
-                        .foregroundColor(accentColor)
+                }
+            }
+            .task {
+                if item.isDirectory {
+                    let url = item.url
+                    let stats = await Task.detached { FileUtils.folderStats(url) }.value
+                    folderSummary = l10n.t("\(stats.count) files, ", "файлов: \(stats.count), ")
+                        + ByteCountFormatter.string(fromByteCount: stats.bytes, countStyle: .file)
                 }
             }
         }
     }
     
-    private func infoRow(_ title: String, _ value: String) -> some View {
+    private func row(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundColor(.secondary)
             Text(value).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
         }
-        .padding(.vertical, 2)
-    }
-}
-
-// MARK: - File destination router (editor / media / image / pdf / archive)
-enum FileKind: String {
-    case text, image, video, audio, pdf, archive, unknown
-    
-    var iconColor: Color {
-        switch self {
-        case .text: return .blue
-        case .image: return .green
-        case .video: return .purple
-        case .audio: return .orange
-        case .pdf: return .red
-        case .archive: return .brown
-        case .unknown: return .gray
-        }
     }
     
-    var badge: String? {
-        switch self {
-        case .text: return "TXT"
-        case .image: return "IMG"
-        case .video: return "VID"
-        case .audio: return "AUD"
-        case .pdf: return "PDF"
-        case .archive: return "ZIP"
-        case .unknown: return nil
-        }
-    }
-    
-    var trailingSymbol: String {
-        switch self {
-        case .text: return "pencil"
-        case .image: return "photo"
-        case .video: return "play.rectangle.fill"
-        case .audio: return "play.circle.fill"
-        case .pdf: return "doc.richtext"
-        case .archive: return "archivebox.fill"
-        case .unknown: return "doc"
-        }
-    }
-}
-
-extension WorkspaceItem {
-    var kind: FileKind {
-        if isDirectory { return .unknown }
-        let ext = fileExtension
-        let images: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "webp", "bmp", "tiff", "svg"]
-        let videos: Set<String> = ["mp4", "mov", "m4v", "avi", "mkv", "webm"]
-        let audios: Set<String> = ["mp3", "m4a", "wav", "aac", "flac", "ogg", "caf", "aiff"]
-        let archives: Set<String> = ["zip", "ipa", "jar", "cbz"]
-        let texts: Set<String> = [
-            "html", "htm", "css", "js", "mjs", "ts", "json", "xml", "plist", "swift",
-            "py", "rb", "go", "rs", "c", "h", "cpp", "hpp", "java", "kt", "md", "txt",
-            "yml", "yaml", "toml", "ini", "sh", "conf", "log", "csv", "sql", "env", "gitignore"
-        ]
-        if images.contains(ext) { return .image }
-        if videos.contains(ext) { return .video }
-        if audios.contains(ext) { return .audio }
-        if ext == "pdf" { return .pdf }
-        if archives.contains(ext) { return .archive }
-        if texts.contains(ext) { return .text }
-        return .text // fall back to text editor for any extension
-    }
-    
-    var iconColor: Color { kind.iconColor }
-    var kindBadge: String? { kind.badge }
-    var trailingIcon: String {
-        if isDirectory { return "chevron.right" }
-        return kind.trailingSymbol
-    }
-}
-
-struct FileDestinationView: View {
-    let file: OpenedFile
-    let extractDirectory: URL
-    let l10n: L10n
-    let accentColor: Color
-    let onExtracted: () -> Void
-    
-    var body: some View {
-        Group {
-            switch file.kind {
-            case .image:
-                ImageGalleryView(urls: file.siblings, start: file.url, l10n: l10n, accentColor: accentColor)
-            case .video:
-                VideoPlayerScreen(fileURL: file.url, l10n: l10n)
-            case .audio:
-                AudioPlayerView(urls: file.siblings, start: file.url, l10n: l10n, accentColor: accentColor)
-            case .pdf:
-                PDFViewerScreen(fileURL: file.url, l10n: l10n)
-            case .archive:
-                CodeEditorView(fileURL: file.url, l10n: l10n, accentColor: accentColor)
-            default:
-                CodeEditorView(fileURL: file.url, l10n: l10n, accentColor: accentColor)
+    private func computeHashes() {
+        computing = true
+        let url = item.url
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { () -> (String, String) in
+                var m = Insecure.MD5()
+                var s = SHA256()
+                if let fh = try? FileHandle(forReadingFrom: url) {
+                    defer { try? fh.close() }
+                    while let chunk = try? fh.read(upToCount: 1 << 20), !chunk.isEmpty {
+                        m.update(data: chunk)
+                        s.update(data: chunk)
+                    }
+                }
+                let md = m.finalize().map { String(format: "%02x", $0) }.joined()
+                let sh = s.finalize().map { String(format: "%02x", $0) }.joined()
+                return (md, sh)
+            }.value
+            await MainActor.run {
+                md5 = result.0
+                sha256 = result.1
+                computing = false
             }
         }
     }
 }
 
-// MARK: - Folder Picker (move / copy destination)
+// MARK: - Folder picker (move / copy)
 struct FolderPickerSheet: View {
     let root: URL
     let startDirectory: URL
@@ -2783,7 +3381,8 @@ struct FolderPickerSheet: View {
     let onPick: (URL) -> Void
     
     @Environment(\.dismiss) private var dismiss
-    @State private var currentDirectory: URL
+    @State private var current: URL
+    @State private var folders: [URL] = []
     
     init(root: URL, startDirectory: URL, excluded: [URL], title: String, l10n: L10n, accentColor: Color, onPick: @escaping (URL) -> Void) {
         self.root = root
@@ -2793,399 +3392,685 @@ struct FolderPickerSheet: View {
         self.l10n = l10n
         self.accentColor = accentColor
         self.onPick = onPick
-        _currentDirectory = State(initialValue: startDirectory)
+        _current = State(initialValue: startDirectory)
     }
     
-    private var folders: [URL] {
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isDirectoryKey]
-        let contents = (try? fm.contentsOfDirectory(at: currentDirectory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
-        return contents.filter { url in
-            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            return isDir && !excluded.contains(url)
-        }.sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
-    }
+    private var isAtRoot: Bool { current.standardizedFileURL == root.standardizedFileURL }
     
-    private var isAtRoot: Bool {
-        currentDirectory.standardizedFileURL == root.standardizedFileURL
+    private var isInsideExcluded: Bool {
+        let path = current.standardizedFileURL.path
+        return excluded.contains { ex in
+            let e = ex.standardizedFileURL.path
+            return path == e || path.hasPrefix(e + "/")
+        }
     }
     
     var body: some View {
         NavigationView {
             List {
-                Section {
-                    Button {
-                        onPick(currentDirectory)
-                        dismiss()
-                    } label: {
-                        Label(l10n.t("Move / copy here", "Переместить / копировать сюда"), systemImage: "checkmark.circle.fill")
-                            .foregroundColor(accentColor)
-                    }
-                }
-                
                 if !isAtRoot {
                     Button {
-                        currentDirectory = currentDirectory.deletingLastPathComponent()
+                        current = current.deletingLastPathComponent()
                     } label: {
                         Label("..", systemImage: "arrow.up.doc.fill")
-                            .font(.system(.body, design: .monospaced))
                     }
                 }
-                
-                Section {
-                    ForEach(folders, id: \.self) { url in
-                        Button {
-                            currentDirectory = url
-                        } label: {
-                            HStack {
-                                Image(systemName: "folder.fill")
-                                    .foregroundColor(accentColor)
-                                Text(url.lastPathComponent)
-                                    .lineLimit(1)
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
+                ForEach(folders, id: \.self) { folder in
+                    Button {
+                        current = folder
+                    } label: {
+                        Label(folder.lastPathComponent, systemImage: "folder.fill")
                     }
                 }
             }
-            .navigationTitle(title)
+            .navigationTitle(isAtRoot ? title : current.lastPathComponent)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(l10n.cancel) { dismiss() }
                 }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(l10n.t("Choose", "Выбрать")) {
+                        onPick(current)
+                        dismiss()
+                    }
+                    .disabled(isInsideExcluded)
+                }
             }
+            .onAppear(perform: loadFolders)
+            .onChange(of: current) { _ in loadFolders() }
+        }
+        .accentColor(accentColor)
+    }
+    
+    private func loadFolders() {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: current, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        folders = urls
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .filter { url in !excluded.contains { $0.standardizedFileURL == url.standardizedFileURL } }
+            .sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+    }
+}
+
+// MARK: - Routing for every kind of file
+struct FileDestinationView: View {
+    let file: OpenedFile
+    let extractDirectory: URL
+    let l10n: L10n
+    let accentColor: Color
+    var onExtracted: () -> Void = {}
+    
+    var body: some View {
+        switch file.kind {
+        case .image:
+            ImageGalleryView(urls: file.siblings, start: file.url, l10n: l10n, accentColor: accentColor)
+        case .video:
+            VideoPlayerScreen(fileURL: file.url, l10n: l10n)
+        case .audio:
+            AudioPlayerView(urls: file.siblings, start: file.url, l10n: l10n, accentColor: accentColor)
+        case .pdf:
+            PDFViewerScreen(fileURL: file.url, l10n: l10n)
+        case .archive:
+            ArchiveBrowserView(zipURL: file.url, extractDirectory: extractDirectory, l10n: l10n, accentColor: accentColor, onExtracted: onExtracted)
+        default:
+            CodeEditorView(fileURL: file.url, l10n: l10n, accentColor: accentColor)
         }
     }
 }
 
-// MARK: - Thumbnail (cached, file-aware)
-enum ThumbnailCache {
-    private static let cache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 200
-        return c
-    }()
+// MARK: - ZIP / IPA archive engine (no third-party libraries)
+enum ZipError: LocalizedError {
+    case notZip, corrupt, encrypted, unsupportedMethod(Int), unsafePath
     
-    static func image(for url: URL, side: CGFloat, pixel: CGFloat) -> UIImage? {
-        let key = "\(url.path)#\(Int(pixel))" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
-        guard let img = render(url: url, pixel: pixel) else { return nil }
-        cache.setObject(img, forKey: key)
-        return img
+    var errorDescription: String? {
+        switch self {
+        case .notZip: return "Not a valid ZIP archive."
+        case .corrupt: return "The archive is corrupted."
+        case .encrypted: return "Password-protected archives are not supported."
+        case .unsupportedMethod(let m): return "Unsupported compression method (\(m))."
+        case .unsafePath: return "The archive contains an unsafe path and was blocked."
+        }
+    }
+}
+
+struct ZipEntry: Hashable {
+    let path: String
+    let isDirectory: Bool
+    let compressedSize: UInt64
+    let uncompressedSize: UInt64
+    let method: UInt16
+    let localHeaderOffset: UInt64
+    let isEncrypted: Bool
+}
+
+private extension Data {
+    func le16(_ o: Int) -> UInt16 {
+        UInt16(self[startIndex + o]) | (UInt16(self[startIndex + o + 1]) << 8)
+    }
+    func le32(_ o: Int) -> UInt32 {
+        UInt32(le16(o)) | (UInt32(le16(o + 2)) << 16)
+    }
+    func le64(_ o: Int) -> UInt64 {
+        UInt64(le32(o)) | (UInt64(le32(o + 4)) << 32)
+    }
+}
+
+final class ZipArchive {
+    let url: URL
+    private(set) var entries: [ZipEntry] = []
+    
+    init(url: URL) throws {
+        self.url = url
+        let fh = try FileHandle(forReadingFrom: url)
+        defer { try? fh.close() }
+        
+        let fileSize = try fh.seekToEnd()
+        guard fileSize >= 22 else { throw ZipError.notZip }
+        let tailSize = min(fileSize, 65_557)
+        try fh.seek(toOffset: fileSize - tailSize)
+        guard let tail = try fh.read(upToCount: Int(tailSize)), tail.count >= 22 else { throw ZipError.notZip }
+        
+        // Locate "End of central directory"
+        var eocd = -1
+        var i = tail.count - 22
+        while i >= 0 {
+            if tail.le32(i) == 0x06054b50 { eocd = i; break }
+            i -= 1
+        }
+        guard eocd >= 0 else { throw ZipError.notZip }
+        
+        var total = UInt64(tail.le16(eocd + 10))
+        var cdSize = UInt64(tail.le32(eocd + 12))
+        var cdOffset = UInt64(tail.le32(eocd + 16))
+        
+        // ZIP64
+        if total == 0xFFFF || cdSize == 0xFFFF_FFFF || cdOffset == 0xFFFF_FFFF {
+            let loc = eocd - 20
+            if loc >= 0, tail.le32(loc) == 0x07064b50 {
+                try fh.seek(toOffset: tail.le64(loc + 8))
+                guard let z = try fh.read(upToCount: 56), z.count >= 56, z.le32(0) == 0x06064b50 else { throw ZipError.corrupt }
+                total = z.le64(32)
+                cdSize = z.le64(40)
+                cdOffset = z.le64(48)
+            }
+        }
+        
+        guard total > 0, cdSize > 0 else { return }
+        try fh.seek(toOffset: cdOffset)
+        guard let cd = try fh.read(upToCount: Int(cdSize)), cd.count == Int(cdSize) else { throw ZipError.corrupt }
+        
+        var pos = 0
+        var list: [ZipEntry] = []
+        while pos + 46 <= cd.count, cd.le32(pos) == 0x02014b50 {
+            let flags = cd.le16(pos + 8)
+            let method = cd.le16(pos + 10)
+            var comp = UInt64(cd.le32(pos + 20))
+            var uncomp = UInt64(cd.le32(pos + 24))
+            let nameLen = Int(cd.le16(pos + 28))
+            let extraLen = Int(cd.le16(pos + 30))
+            let commentLen = Int(cd.le16(pos + 32))
+            var offset = UInt64(cd.le32(pos + 42))
+            guard pos + 46 + nameLen + extraLen + commentLen <= cd.count else { throw ZipError.corrupt }
+            
+            let nameStart = cd.startIndex + pos + 46
+            let nameData = cd.subdata(in: nameStart..<(nameStart + nameLen))
+            var name = String(data: nameData, encoding: .utf8) ?? String(data: nameData, encoding: .isoLatin1) ?? ""
+            name = name.replacingOccurrences(of: "\\", with: "/")
+            
+            // ZIP64 extra field
+            if comp == 0xFFFF_FFFF || uncomp == 0xFFFF_FFFF || offset == 0xFFFF_FFFF {
+                var e = pos + 46 + nameLen
+                let end = e + extraLen
+                while e + 4 <= end {
+                    let id = cd.le16(e)
+                    let size = Int(cd.le16(e + 2))
+                    if id == 1 {
+                        var p = e + 4
+                        if uncomp == 0xFFFF_FFFF, p + 8 <= end { uncomp = cd.le64(p); p += 8 }
+                        if comp == 0xFFFF_FFFF, p + 8 <= end { comp = cd.le64(p); p += 8 }
+                        if offset == 0xFFFF_FFFF, p + 8 <= end { offset = cd.le64(p); p += 8 }
+                    }
+                    e += 4 + size
+                }
+            }
+            
+            if !name.isEmpty {
+                list.append(ZipEntry(
+                    path: name,
+                    isDirectory: name.hasSuffix("/"),
+                    compressedSize: comp,
+                    uncompressedSize: uncomp,
+                    method: method,
+                    localHeaderOffset: offset,
+                    isEncrypted: (flags & 0x1) != 0
+                ))
+            }
+            pos += 46 + nameLen + extraLen + commentLen
+        }
+        // Hide macOS resource-fork junk
+        entries = list.filter { !$0.path.hasPrefix("__MACOSX/") }
     }
     
-    static func clear() { cache.removeAllObjects() }
+    var totalUncompressedSize: UInt64 { entries.reduce(0) { $0 + $1.uncompressedSize } }
+    var totalCompressedSize: UInt64 { entries.reduce(0) { $0 + $1.compressedSize } }
+    var fileCount: Int { entries.filter { !$0.isDirectory }.count }
     
-    private static func render(url: URL, pixel: CGFloat) -> UIImage? {
-        let ext = url.pathExtension.lowercased()
-        let size = CGSize(width: pixel, height: pixel)
-        let renderer = UIGraphicsImageRenderer(size: size)
-        let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+    /// Extracts the given entries (or everything) into `directory`, keeping the folder structure.
+    @discardableResult
+    func extractAll(to directory: URL, entries subset: [ZipEntry]? = nil, progress: ((Int, Int) -> Void)? = nil) throws -> Int {
+        let list = subset ?? entries
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var done = 0
+        for entry in list {
+            let target = try safeURL(for: entry.path, in: directory)
+            if entry.isDirectory {
+                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+            } else {
+                try extract(entry, to: target)
+            }
+            done += 1
+            progress?(done, list.count)
+        }
+        return done
+    }
+    
+    func extract(_ entry: ZipEntry, to destination: URL) throws {
+        if entry.isEncrypted { throw ZipError.encrypted }
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+        fm.createFile(atPath: destination.path, contents: nil)
         
-        if isDir {
-            return renderer.image { ctx in
-                let rect = CGRect(origin: .zero, size: size)
-                UIColor.systemBlue.withAlphaComponent(0.15).setFill()
-                ctx.fill(rect)
-                let config = UIImage.SymbolConfiguration(pointSize: pixel * 0.5)
-                if let symbol = UIImage(systemName: "folder.fill", withConfiguration: config)?
-                    .withTintColor(.systemBlue, renderingMode: .alwaysOriginal) {
-                    let origin = CGPoint(x: (pixel - symbol.size.width) / 2, y: (pixel - symbol.size.height) / 2)
-                    symbol.draw(at: origin)
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        let output = try FileHandle(forWritingTo: destination)
+        defer { try? output.close() }
+        
+        try input.seek(toOffset: entry.localHeaderOffset)
+        guard let header = try input.read(upToCount: 30), header.count == 30, header.le32(0) == 0x04034b50 else {
+            throw ZipError.corrupt
+        }
+        let skip = UInt64(header.le16(26)) + UInt64(header.le16(28))
+        try input.seek(toOffset: entry.localHeaderOffset + 30 + skip)
+        
+        switch entry.method {
+        case 0:
+            try copyStored(entry, from: input, to: output)
+        case 8:
+            try inflate(entry, from: input, to: output)
+        default:
+            throw ZipError.unsupportedMethod(Int(entry.method))
+        }
+    }
+    
+    private func copyStored(_ entry: ZipEntry, from input: FileHandle, to output: FileHandle) throws {
+        var remaining = entry.compressedSize
+        while remaining > 0 {
+            let want = Int(min(UInt64(262_144), remaining))
+            guard let chunk = try input.read(upToCount: want), !chunk.isEmpty else { throw ZipError.corrupt }
+            try output.write(contentsOf: chunk)
+            remaining -= UInt64(chunk.count)
+        }
+    }
+    
+    /// Streaming raw-DEFLATE decoder (Apple's COMPRESSION_ZLIB decodes raw deflate, exactly what ZIP stores).
+    private func inflate(_ entry: ZipEntry, from input: FileHandle, to output: FileHandle) throws {
+        let bufSize = 64 * 1024
+        let src = UnsafeMutablePointer<UInt8>.allocate(capacity: bufSize)
+        let dst = UnsafeMutablePointer<UInt8>.allocate(capacity: bufSize)
+        defer {
+            src.deallocate()
+            dst.deallocate()
+        }
+        
+        var stream = compression_stream(dst_ptr: dst, dst_size: 0, src_ptr: UnsafePointer(src), src_size: 0, state: nil)
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+            throw ZipError.corrupt
+        }
+        defer { compression_stream_destroy(&stream) }
+        
+        stream.dst_ptr = dst
+        stream.dst_size = bufSize
+        var remaining = entry.compressedSize
+        var finished = false
+        var guardCounter = 0
+        
+        while !finished {
+            if stream.src_size == 0 && remaining > 0 {
+                let want = Int(min(UInt64(bufSize), remaining))
+                guard let chunk = try input.read(upToCount: want), !chunk.isEmpty else { throw ZipError.corrupt }
+                chunk.copyBytes(to: src, count: chunk.count)
+                stream.src_ptr = UnsafePointer(src)
+                stream.src_size = chunk.count
+                remaining -= UInt64(chunk.count)
+            }
+            
+            let flags: Int32 = (remaining == 0) ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0
+            let status = compression_stream_process(&stream, flags)
+            
+            switch status {
+            case COMPRESSION_STATUS_OK, COMPRESSION_STATUS_END:
+                let produced = bufSize - stream.dst_size
+                if produced > 0 {
+                    try output.write(contentsOf: Data(bytes: dst, count: produced))
+                    guardCounter = 0
+                } else {
+                    guardCounter += 1
+                    if guardCounter > 1000 { throw ZipError.corrupt }
+                }
+                stream.dst_ptr = dst
+                stream.dst_size = bufSize
+                if status == COMPRESSION_STATUS_END { finished = true }
+            default:
+                throw ZipError.corrupt
+            }
+        }
+    }
+    
+    /// Blocks "zip-slip" attacks (../ paths escaping the destination folder).
+    private func safeURL(for path: String, in base: URL) throws -> URL {
+        let parts = path.split(separator: "/").map(String.init)
+        if parts.contains("..") { throw ZipError.unsafePath }
+        var result = base
+        for part in parts where part != "." {
+            result.appendPathComponent(part)
+        }
+        guard result.standardizedFileURL.path.hasPrefix(base.standardizedFileURL.path) else { throw ZipError.unsafePath }
+        return result
+    }
+}
+
+// MARK: - Archive browser (open ZIP / IPA as an archive and extract)
+struct ZipNode: Identifiable, Hashable {
+    var id: String { fullPath }
+    let name: String
+    let fullPath: String
+    let isDirectory: Bool
+    let size: UInt64
+    let entry: ZipEntry?
+}
+
+struct PreviewURL: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+struct ArchiveBrowserView: View {
+    let zipURL: URL
+    let extractDirectory: URL
+    let l10n: L10n
+    let accentColor: Color
+    var onExtracted: () -> Void = {}
+    
+    @Environment(\.appTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    
+    @State private var archive: ZipArchive?
+    @State private var errorText: String?
+    @State private var prefix = ""
+    @State private var nodes: [ZipNode] = []
+    @State private var isSelecting = false
+    @State private var selected: Set<String> = []
+    @State private var busy: String?
+    @State private var actionNode: ZipNode?
+    @State private var showActions = false
+    @State private var previewURL: PreviewURL?
+    @State private var message: String?
+    
+    private var title: String {
+        prefix.isEmpty ? zipURL.lastPathComponent : String(prefix.dropLast()).components(separatedBy: "/").last ?? zipURL.lastPathComponent
+    }
+    
+    var body: some View {
+        ZStack {
+            theme.background.ignoresSafeArea()
+            
+            if let errorText = errorText {
+                VStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 44))
+                        .foregroundColor(.orange)
+                    Text(errorText)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 30)
+                }
+            } else if archive == nil {
+                ProgressView()
+            } else {
+                List {
+                    Section(footer: Text(summaryText)) {
+                        if !prefix.isEmpty {
+                            Button {
+                                goUp()
+                            } label: {
+                                Label("..", systemImage: "arrow.up.doc.fill")
+                            }
+                            .listRowBackground(theme.rowBackground)
+                        }
+                        
+                        ForEach(nodes) { node in
+                            HStack(spacing: 12) {
+                                if isSelecting {
+                                    Image(systemName: selected.contains(node.fullPath) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundColor(selected.contains(node.fullPath) ? accentColor : .secondary)
+                                }
+                                Image(systemName: icon(for: node))
+                                    .foregroundColor(node.isDirectory ? .blue : .secondary)
+                                    .frame(width: 26)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(node.name)
+                                        .font(.system(.body, design: .monospaced))
+                                        .lineLimit(1)
+                                    if !node.isDirectory {
+                                        Text(ByteCountFormatter.string(fromByteCount: Int64(node.size), countStyle: .file))
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if !isSelecting {
+                                    Image(systemName: node.isDirectory ? "chevron.right" : "ellipsis")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { tap(node) }
+                            .listRowBackground(theme.rowBackground)
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .themedScroll(theme)
+            }
+            
+            if let busy = busy {
+                ZStack {
+                    Color.black.opacity(0.4).ignoresSafeArea()
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text(busy).font(.subheadline)
+                    }
+                    .padding(22)
+                    .background(Color(UIColor.secondarySystemBackground))
+                    .cornerRadius(14)
                 }
             }
         }
-        
-        let images: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "webp", "bmp", "tiff"]
-        if images.contains(ext) {
-            if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-               let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
-                   kCGImageSourceCreateThumbnailFromImageAlways: true,
-                   kCGImageSourceThumbnailMaxPixelSize: pixel,
-                   kCGImageSourceCreateThumbnailWithTransform: true
-               ] as CFDictionary) {
-                return UIImage(cgImage: cg)
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting {
+                Button {
+                    extractSelected()
+                } label: {
+                    Label(l10n.t("Extract selected (\(selected.count))", "Распаковать выбранное (\(selected.count))"), systemImage: "archivebox")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(accentColor)
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                }
+                .disabled(selected.isEmpty)
+                .background(.ultraThinMaterial)
             }
         }
-        
-        // Generic file icon
-        let symbolName: String
-        let tint: UIColor
-        switch ext {
-        case "pdf": symbolName = "doc.richtext"; tint = .systemRed
-        case "zip", "ipa", "jar": symbolName = "archivebox.fill"; tint = .brown
-        case "mp3", "m4a", "wav", "aac", "flac", "ogg": symbolName = "music.note"; tint = .systemOrange
-        case "mp4", "mov", "m4v", "avi": symbolName = "play.rectangle.fill"; tint = .systemPurple
-        case "html", "htm": symbolName = "chevron.left.forwardslash.chevron.right"; tint = .systemBlue
-        case "swift": symbolName = "swift"; tint = .systemOrange
-        case "json", "plist", "xml", "yml", "yaml": symbolName = "curlybraces"; tint = .systemTeal
-        case "md", "txt": symbolName = "doc.text.fill"; tint = .systemGray
-        case "js", "ts", "css": symbolName = "curlybraces.square.fill"; tint = .systemYellow
-        default: symbolName = "doc.fill"; tint = .systemGray
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Button { extractAll() } label: {
+                        Label(l10n.t("Extract all", "Распаковать всё"), systemImage: "archivebox")
+                    }
+                    Button {
+                        isSelecting.toggle()
+                        selected.removeAll()
+                    } label: {
+                        Label(isSelecting ? l10n.done : l10n.selectFiles, systemImage: "checkmark.circle")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .foregroundColor(accentColor)
+                }
+                .disabled(archive == nil)
+            }
         }
-        
-        return renderer.image { ctx in
-            let rect = CGRect(origin: .zero, size: size)
-            tint.withAlphaComponent(0.15).setFill()
-            ctx.fill(rect)
-            let config = UIImage.SymbolConfiguration(pointSize: pixel * 0.48)
-            if let symbol = UIImage(systemName: symbolName, withConfiguration: config)?
-                .withTintColor(tint, renderingMode: .alwaysOriginal) {
-                let origin = CGPoint(x: (pixel - symbol.size.width) / 2, y: (pixel - symbol.size.height) / 2)
-                symbol.draw(at: origin)
+        .confirmationDialog(actionNode?.name ?? "", isPresented: $showActions, titleVisibility: .visible) {
+            Button(l10n.t("Preview", "Просмотр")) {
+                if let node = actionNode { preview(node) }
+            }
+            Button(l10n.t("Extract this file", "Распаковать файл")) {
+                if let node = actionNode { extract(nodes: [node]) }
+            }
+            Button(l10n.cancel, role: .cancel) {}
+        }
+        .alert(l10n.infoTitle, isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button(l10n.ok, role: .cancel) {}
+        } message: {
+            Text(message ?? "")
+        }
+        .sheet(item: $previewURL) { preview in
+            NavigationView {
+                FileDestinationView(
+                    file: OpenedFile(url: preview.url, kind: FileTypes.kind(forExtension: preview.url.pathExtension), siblings: [preview.url]),
+                    extractDirectory: FileUtils.previewsDirectory(),
+                    l10n: l10n,
+                    accentColor: accentColor
+                )
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(l10n.done) { previewURL = nil }
+                    }
+                }
+            }
+            .navigationViewStyle(.stack)
+            .accentColor(accentColor)
+        }
+        .task { await openArchive() }
+        .onChange(of: prefix) { _ in refreshNodes() }
+    }
+    
+    private var summaryText: String {
+        guard let archive = archive else { return "" }
+        let total = ByteCountFormatter.string(fromByteCount: Int64(archive.totalUncompressedSize), countStyle: .file)
+        let packed = ByteCountFormatter.string(fromByteCount: Int64(archive.totalCompressedSize), countStyle: .file)
+        return l10n.t("\(archive.fileCount) files • \(total) unpacked • \(packed) packed",
+                      "Файлов: \(archive.fileCount) • \(total) распаковано • \(packed) в архиве")
+    }
+    
+    private func icon(for node: ZipNode) -> String {
+        if node.isDirectory { return "folder.fill" }
+        switch FileTypes.kind(forExtension: (node.name as NSString).pathExtension) {
+        case .image: return "photo"
+        case .video: return "film"
+        case .audio: return "music.note"
+        case .archive: return "archivebox"
+        case .pdf: return "doc.richtext"
+        case .html: return "globe"
+        default: return "doc.text"
+        }
+    }
+    
+    private func openArchive() async {
+        let url = zipURL
+        do {
+            let opened = try await Task.detached(priority: .userInitiated) { try ZipArchive(url: url) }.value
+            archive = opened
+            refreshNodes()
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+    
+    private func refreshNodes() {
+        guard let archive = archive else { return }
+        var folders: [String: ZipNode] = [:]
+        var files: [ZipNode] = []
+        for entry in archive.entries {
+            let path = entry.path
+            guard path.hasPrefix(prefix), path != prefix else { continue }
+            let rest = String(path.dropFirst(prefix.count))
+            if let slash = rest.firstIndex(of: "/") {
+                let name = String(rest[..<slash])
+                if !name.isEmpty, folders[name] == nil {
+                    folders[name] = ZipNode(name: name, fullPath: prefix + name + "/", isDirectory: true, size: 0, entry: nil)
+                }
+            } else if !entry.isDirectory {
+                files.append(ZipNode(name: rest, fullPath: path, isDirectory: false, size: entry.uncompressedSize, entry: entry))
+            }
+        }
+        let sortedFolders = folders.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let sortedFiles = files.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        nodes = sortedFolders + sortedFiles
+    }
+    
+    private func goUp() {
+        var parts = prefix.split(separator: "/").map(String.init)
+        _ = parts.popLast()
+        prefix = parts.isEmpty ? "" : parts.joined(separator: "/") + "/"
+    }
+    
+    private func tap(_ node: ZipNode) {
+        Haptics.tap()
+        if isSelecting {
+            if selected.contains(node.fullPath) { selected.remove(node.fullPath) } else { selected.insert(node.fullPath) }
+            return
+        }
+        if node.isDirectory {
+            prefix = node.fullPath
+        } else {
+            actionNode = node
+            showActions = true
+        }
+    }
+    
+    private func extractAll() {
+        guard let archive = archive else { return }
+        runExtraction(entries: archive.entries)
+    }
+    
+    private func extractSelected() {
+        extract(nodes: nodes.filter { selected.contains($0.fullPath) })
+    }
+    
+    private func extract(nodes picked: [ZipNode]) {
+        guard let archive = archive else { return }
+        var list: [ZipEntry] = []
+        for node in picked {
+            if node.isDirectory {
+                list.append(contentsOf: archive.entries.filter { $0.path.hasPrefix(node.fullPath) })
+            } else if let entry = node.entry {
+                list.append(entry)
+            }
+        }
+        runExtraction(entries: list)
+    }
+    
+    private func runExtraction(entries: [ZipEntry]) {
+        guard let archive = archive, !entries.isEmpty else { return }
+        busy = l10n.t("Extracting…", "Распаковка…")
+        let destination = FileUtils.uniqueURL(in: extractDirectory, name: zipURL.deletingPathExtension().lastPathComponent)
+        Task { @MainActor in
+            do {
+                let count = try await Task.detached(priority: .userInitiated) { () throws -> Int in
+                    try archive.extractAll(to: destination, entries: entries) { done, total in
+                        DispatchQueue.main.async {
+                            busy = l10n.t("Extracting… \(done)/\(total)", "Распаковка… \(done)/\(total)")
+                        }
+                    }
+                }.value
+                busy = nil
+                isSelecting = false
+                selected.removeAll()
+                onExtracted()
+                Haptics.success()
+                message = l10n.t("Extracted \(count) items to “\(destination.lastPathComponent)”",
+                                 "Распаковано элементов: \(count) → «\(destination.lastPathComponent)»")
+            } catch {
+                busy = nil
+                message = error.localizedDescription
             }
         }
     }
-}
-
-struct ThumbnailView: View {
-    let item: WorkspaceItem
-    let side: CGFloat
-    let pixel: CGFloat
     
-    @State private var image: UIImage?
-    
-    var body: some View {
-        Group {
-            if let img = image {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(item.iconColor.opacity(0.15))
-                    .overlay(
-                        Image(systemName: item.isDirectory ? "folder.fill" : item.trailingIcon)
-                            .foregroundColor(item.iconColor)
-                    )
+    private func preview(_ node: ZipNode) {
+        guard let archive = archive, let entry = node.entry else { return }
+        busy = l10n.t("Opening…", "Открытие…")
+        let target = FileUtils.previewsDirectory()
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent(node.name)
+        Task { @MainActor in
+            do {
+                try await Task.detached(priority: .userInitiated) { () throws -> Void in
+                    try archive.extract(entry, to: target)
+                }.value
+                busy = nil
+                previewURL = PreviewURL(url: target)
+            } catch {
+                busy = nil
+                message = error.localizedDescription
             }
         }
-        .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: side >= 80 ? 16 : 8))
-        .task(id: item.url) {
-            let url = item.url
-            let p = pixel
-            let img = await Task.detached(priority: .utility) {
-                ThumbnailCache.image(for: url, side: side, pixel: p)
-            }.value
-            await MainActor.run { self.image = img }
-        }
-    }
-}
-
-// MARK: - Share sheet wrapper
-struct ShareItems: Identifiable {
-    let id = UUID()
-    let urls: [URL]
-}
-
-struct ActivityView: UIViewControllerRepresentable {
-    let items: [URL]
-    
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-    
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-
-// MARK: - Haptics helper
-enum Haptics {
-    static func tap() {
-        guard UserDefaults.standard.object(forKey: "hapticsEnabled") as? Bool ?? true else { return }
-        let gen = UIImpactFeedbackGenerator(style: .light)
-        gen.impactOccurred()
-    }
-    
-    static func select() {
-        guard UserDefaults.standard.object(forKey: "hapticsEnabled") as? Bool ?? true else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
-    }
-    
-    static func success() {
-        guard UserDefaults.standard.object(forKey: "hapticsEnabled") as? Bool ?? true else { return }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-    }
-}
-
-// MARK: - File utilities
-enum FileUtils {
-    static func uniqueURL(in directory: URL, name: String) -> URL {
-        let fm = FileManager.default
-        let base = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
-        var candidate = directory.appendingPathComponent(name)
-        var counter = 2
-        while fm.fileExists(atPath: candidate.path) {
-            let newName = ext.isEmpty ? "\(base) \(counter)" : "\(base) \(counter).\(ext)"
-            candidate = directory.appendingPathComponent(newName)
-            counter += 1
-        }
-        return candidate
-    }
-    
-    static func freeDiskSpace() -> String {
-        let url = URL(fileURLWithPath: NSHomeDirectory())
-        if let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-           let free = values.volumeAvailableCapacityForImportantUsage {
-            let formatter = ByteCountFormatter()
-            formatter.countStyle = .file
-            return formatter.string(fromByteCount: free)
-        }
-        return "—"
-    }
-    
-    static func clearCaches() {
-        ThumbnailCache.clear()
-        let tmp = FileManager.default.temporaryDirectory
-        if let contents = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
-            for url in contents { try? FileManager.default.removeItem(at: url) }
-        }
-    }
-}
-
-// MARK: - Image loader (HEIC / WebP / GIF aware)
-enum ImageLoader {
-    static func load(url: URL) -> UIImage? {
-        if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-           let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
-            return UIImage(cgImage: cg)
-        }
-        return UIImage(contentsOfFile: url.path)
-    }
-}
-
-// MARK: - Color helpers
-extension Color {
-    init?(hex: String) {
-        var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.hasPrefix("#") { s.removeFirst() }
-        guard s.count == 6, let value = UInt64(s, radix: 16) else { return nil }
-        let r = Double((value >> 16) & 0xFF) / 255
-        let g = Double((value >> 8) & 0xFF) / 255
-        let b = Double(value & 0xFF) / 255
-        self.init(red: r, green: g, blue: b)
-    }
-    
-    var hexString: String {
-        let ui = UIColor(self)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
-        return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
-    }
-}
-
-// MARK: - L10n shorthand helper
-extension L10n {
-    func t(_ en: String, _ ru: String) -> String { isRu ? ru : en }
-}
-
-// MARK: - AppTheme
-struct AppTheme: Identifiable, Equatable {
-    let id: String
-    let nameEn: String
-    let nameRu: String
-    let scheme: ColorScheme?
-    let background: Color
-    let card: Color
-    let rowBackground: Color
-    
-    var isCustom: Bool { scheme != nil }
-    
-    func title(_ l10n: L10n) -> String { l10n.isRu ? nameRu : nameEn }
-    
-    static func byID(_ id: String) -> AppTheme {
-        all.first { $0.id == id } ?? all[0]
-    }
-    
-    static let all: [AppTheme] = [
-        AppTheme(id: "default", nameEn: "Default", nameRu: "Стандарт", scheme: nil,
-                 background: Color(UIColor.systemBackground),
-                 card: Color(UIColor.secondarySystemBackground),
-                 rowBackground: Color(UIColor.secondarySystemGroupedBackground)),
-        AppTheme(id: "midnight", nameEn: "Midnight", nameRu: "Полночь", scheme: .dark,
-                 background: Color(hex: "#0B0B14") ?? .black,
-                 card: Color(hex: "#161624") ?? .black,
-                 rowBackground: Color(hex: "#12121E") ?? .black),
-        AppTheme(id: "nord", nameEn: "Nord", nameRu: "Норд", scheme: .dark,
-                 background: Color(hex: "#2E3440") ?? .black,
-                 card: Color(hex: "#3B4252") ?? .black,
-                 rowBackground: Color(hex: "#353C4A") ?? .black),
-        AppTheme(id: "solarized", nameEn: "Solarized", nameRu: "Соляризация", scheme: .dark,
-                 background: Color(hex: "#002B36") ?? .black,
-                 card: Color(hex: "#073642") ?? .black,
-                 rowBackground: Color(hex: "#073642") ?? .black),
-        AppTheme(id: "dracula", nameEn: "Dracula", nameRu: "Дракула", scheme: .dark,
-                 background: Color(hex: "#282A36") ?? .black,
-                 card: Color(hex: "#44475A") ?? .black,
-                 rowBackground: Color(hex: "#343746") ?? .black),
-        AppTheme(id: "paper", nameEn: "Paper", nameRu: "Бумага", scheme: .light,
-                 background: Color(hex: "#F7F4EC") ?? .white,
-                 card: Color(hex: "#FFFFFF") ?? .white,
-                 rowBackground: Color(hex: "#FFFFFF") ?? .white),
-        AppTheme(id: "rose", nameEn: "Rosé", nameRu: "Розе", scheme: .light,
-                 background: Color(hex: "#FFF1F3") ?? .white,
-                 card: Color(hex: "#FFFFFF") ?? .white,
-                 rowBackground: Color(hex: "#FFE9EE") ?? .white),
-        AppTheme(id: "forest", nameEn: "Forest", nameRu: "Лес", scheme: .dark,
-                 background: Color(hex: "#0F1A14") ?? .black,
-                 card: Color(hex: "#1A2A20") ?? .black,
-                 rowBackground: Color(hex: "#16241C") ?? .black),
-        AppTheme(id: "ocean", nameEn: "Ocean", nameRu: "Океан", scheme: .dark,
-                 background: Color(hex: "#0A1929") ?? .black,
-                 card: Color(hex: "#132F4C") ?? .black,
-                 rowBackground: Color(hex: "#102A43") ?? .black),
-        AppTheme(id: "mono", nameEn: "Mono", nameRu: "Моно", scheme: .light,
-                 background: Color(hex: "#FFFFFF") ?? .white,
-                 card: Color(hex: "#F2F2F2") ?? .white,
-                 rowBackground: Color(hex: "#FAFAFA") ?? .white)
-    ]
-}
-
-// MARK: - Theme environment
-private struct AppThemeKey: EnvironmentKey {
-    static let defaultValue = AppTheme.all[0]
-}
-
-extension EnvironmentValues {
-    var appTheme: AppTheme {
-        get { self[AppThemeKey.self] }
-        set { self[AppThemeKey.self] = newValue }
-    }
-}
-
-// MARK: - Themed scroll helper
-extension View {
-    func themedScroll(_ theme: AppTheme) -> some View {
-        self.scrollContentBackground(.hidden).background(theme.background)
-    }
-}
-
-// MARK: - Theme appearance (window tinting for tab bars / nav bars)
-enum ThemeAppearance {
-    static func apply(_ theme: AppTheme) {
-        let bg = UIColor(theme.background)
-        let card = UIColor(theme.card)
-        
-        let navAppearance = UINavigationBarAppearance()
-        navAppearance.configureWithOpaqueBackground()
-        navAppearance.backgroundColor = bg
-        navAppearance.titleTextAttributes = [.foregroundColor: UIColor.label]
-        navAppearance.largeTitleTextAttributes = [.foregroundColor: UIColor.label]
-        UINavigationBar.appearance().standardAppearance = navAppearance
-        UINavigationBar.appearance().scrollEdgeAppearance = navAppearance
-        UINavigationBar.appearance().compactAppearance = navAppearance
-        
-        let tabAppearance = UITabBarAppearance()
-        tabAppearance.configureWithOpaqueBackground()
-        tabAppearance.backgroundColor = card
-        UITabBar.appearance().standardAppearance = tabAppearance
-        UITabBar.appearance().scrollEdgeAppearance = tabAppearance
-        
-        UITableView.appearance().backgroundColor = bg
     }
 }
