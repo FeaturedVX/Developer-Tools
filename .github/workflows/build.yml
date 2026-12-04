@@ -12,14 +12,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Prepare AppIcon and Alternate Icons
+      - name: Prepare AppIcon
         run: |
           mkdir -p Assets.xcassets/AppIcon.appiconset
           cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
           {
             "images" : [
               {
-                "filename" : "AppIcon.png",
+                "filename" : "settings.png",
                 "idiom" : "universal",
                 "platform" : "ios",
                 "size" : "1024x1024"
@@ -50,32 +50,6 @@ jobs:
 
           if not converted:
               make_png(1024, 1024, 24, 28, 36, "Assets.xcassets/AppIcon.appiconset/AppIcon.png")
-
-          alt_icons = [
-              ("settings", (142, 142, 147)),
-              ("safari", (0, 122, 255)),
-              ("applemusic", (250, 45, 72)),
-              ("spotify", (30, 215, 96)),
-              ("ayugram", (52, 170, 220)),
-              ("TrollStore", (48, 176, 199)),
-              ("dopamine", (175, 82, 222)),
-              ("scarlet", (255, 59, 48)),
-              ("sideloadly", (88, 86, 214))
-          ]
-
-          for name, fallback_rgb in alt_icons:
-              src = None
-              for ext in ["png", "jpg", "jpeg", "webp"]:
-                  p = f"assets/{name}.{ext}"
-                  if os.path.exists(p):
-                      src = p
-                      break
-              for scale, size in [("2x", 120), ("3x", 180)]:
-                  out_path = f"{name}@{scale}.png"
-                  if src:
-                      subprocess.run(["sips", "-s", "format", "png", "-z", str(size), str(size), src, "--out", out_path], check=False)
-                  if not os.path.exists(out_path):
-                      make_png(size, size, fallback_rgb[0], fallback_rgb[1], fallback_rgb[2], out_path)
           EOF
 
       - name: Install XcodeGen
