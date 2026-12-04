@@ -3,7 +3,8 @@
 **Developer Tools** is a multifunctional iOS utility built with SwiftUI for managing local files, editing code, previewing web pages, playing media files, and customizing the app's appearance.
 
 Developed by **Featured**.
-
+> [!WARNING]
+> **Work in Progress:** This project is still under active development and is not finished yet. Some features may be incomplete or subject to change.
 ---
 
 ## Features
