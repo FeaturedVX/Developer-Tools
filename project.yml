@@ -1,8 +1,8 @@
-name: BlackTabMenu
+name: DeveloperTools
 options:
   bundleIdPrefix: com.custom
 targets:
-  BlackTabMenu:
+  DeveloperTools:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
@@ -10,36 +10,20 @@ targets:
       - AppMain.swift
       - ContentView.swift
       - Assets.xcassets
-      - AltIcon1@2x.png
-      - AltIcon1@3x.png
-      - AltIcon2@2x.png
-      - AltIcon2@3x.png
-      - AltIcon3@2x.png
-      - AltIcon3@3x.png
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Apps
+        CFBundleDisplayName: Developer Tools
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        CFBundleIcons:
-          CFBundleAlternateIcons:
-            AltIcon1:
-              CFBundleIconFiles:
-                - AltIcon1
-              UIPrerenderedIcon: false
-            AltIcon2:
-              CFBundleIconFiles:
-                - AltIcon2
-              UIPrerenderedIcon: false
-            AltIcon3:
-              CFBundleIconFiles:
-                - AltIcon3
-              UIPrerenderedIcon: false
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.custom.blacktabmenu
+        PRODUCT_BUNDLE_IDENTIFIER: com.custom.developertools
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: NO
