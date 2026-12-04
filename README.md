@@ -1,44 +1,65 @@
-# SWod (Stealth Menu iOS)
+# Developer Tools
 
-A lightweight, dark-themed SwiftUI concept app for iOS featuring a customizable navigation interface, dynamic app icon switching, and stealth UI masking presets.
+**Developer Tools** is a multifunctional iOS utility built with SwiftUI for managing local files, editing code, previewing web pages, playing media files, and customizing the app's appearance.
 
-## ✨ Features
-
-- **Dark Mode UI:** Clean, OLED-friendly black interface built entirely with SwiftUI.
-- **Two-Tab Navigation:**
-  - **Apps:** Main dashboard view with stealth mode status indicator and package list placeholder.
-  - **Settings:** Full visual customization panel.
-- **Dynamic App Icons:** Switch between 3 alternate home screen icons directly from the app (`UIApplication.shared.setAlternateIconName`).
-- **Stealth Masking & Renaming:** Customize the in-app navigation title or apply one-tap presets (Calculator, Notes, System Settings) to disguise the interface.
-- **Automated Cloud Build:** Configured with XcodeGen and GitHub Actions to compile an unsigned `.ipa` automatically without needing a local Mac.
-
-## 🛠 Project Structure
-
-```text
-SWod/
-├── AppMain.swift              # App entry point & dark theme configuration
-├── ContentView.swift          # Main UI (Apps & Settings tabs, icon switcher, presets)
-├── project.yml                # XcodeGen configuration file
-└── .github/
-    └── workflows/
-        └── build.yml          # GitHub Actions CI workflow for unsigned .ipa build
-```
-
-## 🚀 How to Build (.IPA)
-
-This repository uses **GitHub Actions** to build the project on a cloud macOS runner:
-
-1. Fork or push changes to the `main` branch.
-2. Navigate to the **Actions** tab in your repository.
-3. Select the latest workflow run and wait for the build to complete.
-4. Scroll down to **Artifacts** and download **`StealthMenuApp-IPA`**.
-5. Extract the `.zip` archive to get the unsigned `.ipa` file, then sideload it using **TrollStore**, **Sideloadly**, or **AltStore**.
-
-## 📋 Requirements
-
-- iOS 15.0 or later
-- Sideloading utility (TrollStore / Sideloadly / AltStore) for installation
+Developed by **Featured**.
 
 ---
 
-*Disclaimer: This project is a UI prototype created for educational and customization purposes.*
+## Features
+
+### 1. Workspace (File Manager & Code Editor)
+* **Create Files & Folders**: Support for any custom file extension (`.html`, `.js`, `.json`, `.swift`, `.plist`, `.txt`, etc.) with built-in starter templates.
+* **Built-in Code Editor**: Adjustable font size, quick-insert toolbar for HTML tags and symbols, auto-save, and live line/size counters.
+* **Live HTML/JS Preview**: Integrated `WKWebView` for instant rendering and debugging of web pages with custom `User-Agent` and JavaScript toggle support.
+* **Media Player (`AVKit`)**: Direct playback of audio and video files (`.mp3`, `.mp4`, `.mov`, `.m4a`, `.wav`, `.flac`, etc.) without opening raw bytes.
+* **File Management & Archiving**: Long-press context menu (**Rename** / **Delete**), import from the iOS Files app, and pack selected items into `.zip` or `.ipa` archives.
+
+### 2. Sandbox (Developer Utilities)
+* **Base64** Encode & Decode.
+* **URL** Encoding.
+* **JSON** Pretty Print formatting.
+* **Hex Dump** viewer.
+
+### 3. Settings & Customization
+* **App Language**: Switch between English (default) and Russian.
+* **Alternate App Icons & Title**: Instantly change the home screen app icon and navigation header title.
+* **Themes & Accent Colors**: Dark, Light, or System appearance with customizable accent colors.
+* **Storage Management**: View workspace file statistics and clear local storage.
+
+### 4. Credits
+* App overview and developer information.
+
+---
+
+## Repository Structure
+
+```text
+├── AppMain.swift                 # App entry point (@main)
+├── ContentView.swift             # Main UI, editor, media player, utilities, and settings
+├── project.yml                   # XcodeGen project configuration
+├── assets/                       # Source icon images (optional)
+└── .github/
+    └── workflows/
+        └── build.yml             # GitHub Actions workflow for building Unsigned IPA
+```
+
+---
+
+## Building `.ipa` via GitHub Actions
+
+This repository is configured to compile an iOS `.ipa` automatically in the cloud without requiring a Mac:
+
+1. Push the project files to your GitHub repository.
+2. Open the **Actions** tab and select **Build Developer Tools IPA**.
+3. Click **Run workflow** (or push to `main` / `master`).
+4. Once the build finishes, download **`DeveloperTools-IPA`** from the **Artifacts** section at the bottom of the workflow summary.
+
+---
+
+## Installation on iOS
+
+The generated artifact is an **Unsigned IPA** and can be installed using any standard sideloading tool:
+* **Sideloadly** / **AltStore** / **SideStore** (signed with your Apple ID)
+* **TrollStore** (on supported iOS versions)
+* **Scarlet** / **ESign** (using a signing certificate)
