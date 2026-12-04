@@ -12,7 +12,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Prepare AppIcon from assets or fallback
+      - name: Prepare AppIcon and Alternate Icons
         run: |
           mkdir -p Assets.xcassets/AppIcon.appiconset
           cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
@@ -30,29 +30,52 @@ jobs:
           EOF
 
           python3 - << 'EOF'
-          import os, zlib, struct
+          import os, zlib, struct, subprocess
 
           def make_png(w, h, r, g, b, path):
-              raw = b"".join(b" " + bytes([r, g, b]) * w for _ in range(h))
+              raw = b"".join(b"\x00" + bytes([r, g, b]) * w for _ in range(h))
               def chunk(tag, data):
                   return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
               ihdr = struct.pack("!IIBBBBB", w, h, 8, 2, 0, 0, 0)
               with open(path, "wb") as f:
-                  f.write(b"PNG
-
-" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+                  f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
-          # Если в папке assets есть settings.webp или ayugram.png, конвертируем в 1024x1024 PNG через sips
           converted = False
-          for candidate in ["assets/settings.png", "assets/ayugram.png", "assets/sideloadly.png"]:
+          for candidate in ["assets/settings.png", "assets/settings.webp", "assets/ayugram.png", "assets/sideloadly.png"]:
               if os.path.exists(candidate):
-                  os.system(f"sips -s format png -z 1024 1024 '{candidate}' --out Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+                  subprocess.run(["sips", "-s", "format", "png", "-z", "1024", "1024", candidate, "--out", "Assets.xcassets/AppIcon.appiconset/AppIcon.png"], check=False)
                   if os.path.exists("Assets.xcassets/AppIcon.appiconset/AppIcon.png"):
                       converted = True
                       break
 
           if not converted:
               make_png(1024, 1024, 24, 28, 36, "Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+
+          alt_icons = [
+              ("settings", (142, 142, 147)),
+              ("safari", (0, 122, 255)),
+              ("applemusic", (250, 45, 72)),
+              ("spotify", (30, 215, 96)),
+              ("ayugram", (52, 170, 220)),
+              ("TrollStore", (48, 176, 199)),
+              ("dopamine", (175, 82, 222)),
+              ("scarlet", (255, 59, 48)),
+              ("sideloadly", (88, 86, 214))
+          ]
+
+          for name, fallback_rgb in alt_icons:
+              src = None
+              for ext in ["png", "jpg", "jpeg", "webp"]:
+                  p = f"assets/{name}.{ext}"
+                  if os.path.exists(p):
+                      src = p
+                      break
+              for scale, size in [("2x", 120), ("3x", 180)]:
+                  out_path = f"{name}@{scale}.png"
+                  if src:
+                      subprocess.run(["sips", "-s", "format", "png", "-z", str(size), str(size), src, "--out", out_path], check=False)
+                  if not os.path.exists(out_path):
+                      make_png(size, size, fallback_rgb[0], fallback_rgb[1], fallback_rgb[2], out_path)
           EOF
 
       - name: Install XcodeGen
