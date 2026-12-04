@@ -195,7 +195,7 @@ struct ContentView: View {
         TabView(selection: $selectedTab) {
             WorkspaceView(l10n: l10n, appTitle: appTitle, accentColor: currentAccentColor)
                 .tabItem {
-                    Label(l10n.tabWorkspace, systemImage: "folder.fill")
+                    Label(l10n.tabWorkspace, systemImage: "String.SFSymbols.squareStack3dUp")
                 }
                 .tag(0)
             
