@@ -10,6 +10,24 @@ targets:
       - AppMain.swift
       - ContentView.swift
       - Assets.xcassets
+      - settings@2x.png
+      - settings@3x.png
+      - safari@2x.png
+      - safari@3x.png
+      - applemusic@2x.png
+      - applemusic@3x.png
+      - spotify@2x.png
+      - spotify@3x.png
+      - ayugram@2x.png
+      - ayugram@3x.png
+      - TrollStore@2x.png
+      - TrollStore@3x.png
+      - dopamine@2x.png
+      - dopamine@3x.png
+      - scarlet@2x.png
+      - scarlet@3x.png
+      - sideloadly@2x.png
+      - sideloadly@3x.png
     info:
       path: Info.plist
       properties:
@@ -17,10 +35,44 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleIcons:
+          CFBundleAlternateIcons:
+            settings:
+              CFBundleIconFiles:
+                - settings
+              UIPrerenderedIcon: false
+            safari:
+              CFBundleIconFiles:
+                - safari
+              UIPrerenderedIcon: false
+            applemusic:
+              CFBundleIconFiles:
+                - applemusic
+              UIPrerenderedIcon: false
+            spotify:
+              CFBundleIconFiles:
+                - spotify
+              UIPrerenderedIcon: false
+            ayugram:
+              CFBundleIconFiles:
+                - ayugram
+              UIPrerenderedIcon: false
+            TrollStore:
+              CFBundleIconFiles:
+                - TrollStore
+              UIPrerenderedIcon: false
+            dopamine:
+              CFBundleIconFiles:
+                - dopamine
+              UIPrerenderedIcon: false
+            scarlet:
+              CFBundleIconFiles:
+                - scarlet
+              UIPrerenderedIcon: false
+            sideloadly:
+              CFBundleIconFiles:
+                - sideloadly
+              UIPrerenderedIcon: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.custom.developertools
