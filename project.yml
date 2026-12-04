@@ -22,6 +22,22 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        NSLocationWhenInUseUsageDescription: "Developer Tools requires location access for GPS and coordinate testing."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Developer Tools requires background location access for continuous tracking tests."
+        NSCameraUsageDescription: "Developer Tools requires camera access for media capture and QR scanning."
+        NSMicrophoneUsageDescription: "Developer Tools requires microphone access for audio recording tests."
+        NSPhotoLibraryUsageDescription: "Developer Tools requires photo library access to import images and videos."
+        NSPhotoLibraryAddUsageDescription: "Developer Tools requires permission to save exported media to your library."
+        NSContactsUsageDescription: "Developer Tools requires contacts access for address book integration tests."
+        NSCalendarsUsageDescription: "Developer Tools requires calendar access to read and create test events."
+        NSCalendarsFullAccessUsageDescription: "Developer Tools requires full calendar access to manage test events."
+        NSRemindersUsageDescription: "Developer Tools requires reminders access to test task synchronization."
+        NSRemindersFullAccessUsageDescription: "Developer Tools requires full reminders access to manage tasks."
+        NSBluetoothAlwaysUsageDescription: "Developer Tools requires Bluetooth access to scan nearby BLE peripherals."
+        NSLocalNetworkUsageDescription: "Developer Tools requires local network access to discover devices and test servers."
+        NSMotionUsageDescription: "Developer Tools requires motion and fitness sensor access for accelerometer data."
+        NSSpeechRecognitionUsageDescription: "Developer Tools requires speech recognition access for voice-to-text testing."
+        NSFaceIDUsageDescription: "Developer Tools requires Face ID access to test biometric authentication."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.custom.developertools
