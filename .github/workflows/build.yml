@@ -1,86 +1,31 @@
-name: Build Developer Tools IPA
-
-on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: macos-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Prepare AppIcon from assets or fallback
-        run: |
-          mkdir -p Assets.xcassets/AppIcon.appiconset
-          cat << 'EOF' > Assets.xcassets/AppIcon.appiconset/Contents.json
-          {
-            "images" : [
-              {
-                "filename" : "AppIcon.png",
-                "idiom" : "universal",
-                "platform" : "ios",
-                "size" : "1024x1024"
-              }
-            ],
-            "info" : { "author" : "xcode", "version" : 1 }
-          }
-          EOF
-
-          python3 - << 'EOF'
-          import os, zlib, struct
-
-          def make_png(w, h, r, g, b, path):
-              raw = b"".join(b" " + bytes([r, g, b]) * w for _ in range(h))
-              def chunk(tag, data):
-                  return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
-              ihdr = struct.pack("!IIBBBBB", w, h, 8, 2, 0, 0, 0)
-              with open(path, "wb") as f:
-                  f.write(b"PNG
-
-" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
-
-          # Если в папке assets есть settings.webp или ayugram.png, конвертируем в 1024x1024 PNG через sips
-          converted = False
-          for candidate in ["assets/settings.png", "assets/ayugram.png", "assets/sideloadly.png"]:
-              if os.path.exists(candidate):
-                  os.system(f"sips -s format png -z 1024 1024 '{candidate}' --out Assets.xcassets/AppIcon.appiconset/AppIcon.png")
-                  if os.path.exists("Assets.xcassets/AppIcon.appiconset/AppIcon.png"):
-                      converted = True
-                      break
-
-          if not converted:
-              make_png(1024, 1024, 24, 28, 36, "Assets.xcassets/AppIcon.appiconset/AppIcon.png")
-          EOF
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode Project
-        run: xcodegen generate
-
-      - name: Build App
-        run: |
-          xcodebuild -project DeveloperTools.xcodeproj \
-            -scheme DeveloperTools \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination "generic/platform=iOS" \
-            -derivedDataPath build \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Package IPA
-        run: |
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/DeveloperTools.app Payload/
-          zip -r DeveloperTools.ipa Payload
-
-      - name: Upload IPA Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: DeveloperTools-IPA
-          path: DeveloperTools.ipa
+name: DeveloperTools
+options:
+  bundleIdPrefix: com.custom
+targets:
+  DeveloperTools:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - AppMain.swift
+      - ContentView.swift
+      - DevTools.swift
+      - Assets.xcassets
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Developer Tools
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.custom.developertools
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
