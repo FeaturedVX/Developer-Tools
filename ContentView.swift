@@ -8,6 +8,9 @@ import PDFKit
 import CryptoKit
 import Compression
 import ImageIO
+import UserNotifications
+import Photos
+import LocalAuthentication
 
 // MARK: - Localization Helper
 struct L10n {
@@ -159,7 +162,15 @@ struct ContentView: View {
     @AppStorage("webEnableJS") private var webEnableJS: Bool = true
     @AppStorage("webCustomUserAgent") private var webCustomUserAgent: String = ""
     
+    // First launch, security, trash
+    @AppStorage("onboardingDone") private var onboardingDone: Bool = false
+    @AppStorage("appLockEnabled") private var appLockEnabled: Bool = false
+    @AppStorage("trashRetentionDays") private var trashRetentionDays: Int = 30
+    
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = 0
+    @State private var isLocked: Bool = UserDefaults.standard.bool(forKey: "appLockEnabled")
+    @State private var showOnboarding = false
     
     private var l10n: L10n {
         L10n(isRu: appLanguage == "ru")
@@ -192,38 +203,46 @@ struct ContentView: View {
     }
     
     var body: some View {
-        TabView(selection: $selectedTab) {
-            WorkspaceView(l10n: l10n, appTitle: appTitle, accentColor: currentAccentColor)
-                .tabItem {
-                    Label(l10n.tabWorkspace, systemImage: "String.SFSymbols.squareStack3dUp")
-                }
-                .tag(0)
+        ZStack {
+            TabView(selection: $selectedTab) {
+                WorkspaceView(l10n: l10n, appTitle: appTitle, accentColor: currentAccentColor)
+                    .tabItem {
+                        Label(l10n.tabWorkspace, systemImage: "folder.fill")
+                    }
+                    .tag(0)
+                
+                SettingsView(l10n: l10n, accentColor: currentAccentColor)
+                    .tabItem {
+                        Label(l10n.tabSettings, systemImage: "gearshape.fill")
+                    }
+                    .tag(1)
+            }
+            .id(appThemeID) // rebuild bars when the theme changes
             
-            SandboxToolsView(l10n: l10n, accentColor: currentAccentColor)
-                .tabItem {
-                    Label(l10n.tabSandbox, systemImage: "terminal.fill")
+            if isLocked {
+                LockView(l10n: l10n, accentColor: currentAccentColor) {
+                    isLocked = false
                 }
-                .tag(1)
-            
-            SettingsView(l10n: l10n, accentColor: currentAccentColor)
-                .tabItem {
-                    Label(l10n.tabSettings, systemImage: "gearshape.fill")
-                }
-                .tag(2)
-            
-            CreditsView(l10n: l10n, accentColor: currentAccentColor)
-                .tabItem {
-                    Label(l10n.tabCredits, systemImage: "star.fill")
-                }
-                .tag(3)
+                .transition(.opacity)
+                .zIndex(1)
+            }
         }
-        .id(appThemeID) // rebuild bars when the theme changes
         .accentColor(currentAccentColor)
         .environment(\.appTheme, currentTheme)
         .preferredColorScheme(preferredScheme)
         .onAppear {
             ThemeAppearance.apply(currentTheme)
             AudioSessionHelper.activate()
+            TrashStore.purgeOld(days: trashRetentionDays)
+            if !onboardingDone { showOnboarding = true }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background && appLockEnabled { isLocked = true }
+        }
+        .sheet(isPresented: $showOnboarding, onDismiss: { onboardingDone = true }) {
+            PermissionsView(l10n: l10n, accentColor: currentAccentColor, isOnboarding: true)
+                .accentColor(currentAccentColor)
+                .preferredColorScheme(preferredScheme)
         }
     }
 }
@@ -288,6 +307,10 @@ struct WorkspaceView: View {
     @State private var deleteCandidates: [WorkspaceItem] = []
     @State private var showDeleteConfirm = false
     @State private var busyMessage: String?
+    @State private var showTrash = false
+    @State private var showRecents = false
+    @AppStorage("useTrash") private var useTrash: Bool = true
+    @AppStorage("recentPaths") private var recentRaw: String = ""
     
     // Status Alert
     @State private var alertMessage = ""
@@ -329,6 +352,7 @@ struct WorkspaceView: View {
     }
     
     private var screenTitle: String {
+        if showRecents { return l10n.t("Recent", "Недавние") }
         if showFavoritesOnly { return l10n.t("Favorites", "Избранное") }
         return isAtRoot ? appTitle : currentDirectory.lastPathComponent
     }
@@ -400,6 +424,7 @@ struct WorkspaceView: View {
             .onChange(of: sortAscending) { _ in loadItems() }
             .onChange(of: showHiddenFiles) { _ in loadItems() }
             .onChange(of: showFavoritesOnly) { _ in loadItems() }
+            .onChange(of: showRecents) { _ in loadItems() }
             .sheet(isPresented: $showNewFileSheet) {
                 NewFileSheetView(
                     l10n: l10n,
@@ -415,6 +440,13 @@ struct WorkspaceView: View {
             }
             .sheet(item: $infoItem) { item in
                 ItemInfoView(item: item, l10n: l10n, accentColor: accentColor)
+            }
+            .sheet(isPresented: $showTrash, onDismiss: { loadItems() }) {
+                NavigationView {
+                    TrashView(l10n: l10n, accentColor: accentColor, showsDone: true)
+                }
+                .navigationViewStyle(.stack)
+                .accentColor(accentColor)
             }
             .sheet(isPresented: $showTransferPicker) {
                 FolderPickerSheet(
@@ -489,7 +521,7 @@ struct WorkspaceView: View {
     
     private var listContent: some View {
         List {
-            if !isAtRoot && searchText.isEmpty && !showFavoritesOnly {
+            if !isAtRoot && searchText.isEmpty && !showFavoritesOnly && !showRecents {
                 Button(action: goUpDirectory) {
                     HStack {
                         Image(systemName: "arrow.up.doc.fill")
@@ -564,7 +596,7 @@ struct WorkspaceView: View {
     private var gridContent: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 98), spacing: 12)], spacing: 14) {
-                if !isAtRoot && searchText.isEmpty && !showFavoritesOnly {
+                if !isAtRoot && searchText.isEmpty && !showFavoritesOnly && !showRecents {
                     Button(action: goUpDirectory) {
                         VStack(spacing: 6) {
                             Image(systemName: "arrow.up.doc.fill")
@@ -662,6 +694,17 @@ struct WorkspaceView: View {
             
             Toggle(l10n.t("Show hidden files", "Показывать скрытые файлы"), isOn: $showHiddenFiles)
             Toggle(l10n.t("Favorites only", "Только избранное"), isOn: $showFavoritesOnly)
+            Toggle(l10n.t("Recent files", "Недавние файлы"), isOn: $showRecents)
+            
+            Divider()
+            
+            Button { pasteAsFile() } label: {
+                Label(l10n.t("New file from clipboard", "Файл из буфера обмена"), systemImage: "doc.on.clipboard")
+            }
+            
+            Button { showTrash = true } label: {
+                Label(l10n.t("Trash", "Корзина"), systemImage: "trash")
+            }
         } label: {
             Image(systemName: "plus.circle.fill")
                 .font(.title3)
@@ -800,7 +843,12 @@ struct WorkspaceView: View {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         var urls: [URL] = []
         
-        if showFavoritesOnly {
+        if showRecents {
+            urls = recentURLs()
+            if !query.isEmpty {
+                urls = urls.filter { $0.lastPathComponent.localizedCaseInsensitiveContains(query) }
+            }
+        } else if showFavoritesOnly {
             urls = favoriteURLs()
             if !query.isEmpty {
                 urls = urls.filter { $0.lastPathComponent.localizedCaseInsensitiveContains(query) }
@@ -819,7 +867,8 @@ struct WorkspaceView: View {
             urls = (try? fm.contentsOfDirectory(at: currentDirectory, includingPropertiesForKeys: keys, options: options)) ?? []
         }
         
-        items = sortItems(urls.compactMap { makeItem(from: $0) })
+        let built = urls.compactMap { makeItem(from: $0) }
+        items = showRecents ? built : sortItems(built)
     }
     
     private func sortItems(_ list: [WorkspaceItem]) -> [WorkspaceItem] {
@@ -861,10 +910,12 @@ struct WorkspaceView: View {
             currentDirectory = item.url
             searchText = ""
             showFavoritesOnly = false
+            showRecents = false
             loadItems()
         } else {
             // Gallery / playlist neighbours of the same kind, in the order they are shown
             let siblings = items.filter { $0.kind == item.kind && !$0.isDirectory }.map { $0.url }
+            addRecent(item.url)
             openedFile = OpenedFile(url: item.url, kind: item.kind, siblings: siblings)
         }
     }
@@ -995,7 +1046,14 @@ struct WorkspaceView: View {
     
     private func performDelete(_ list: [WorkspaceItem]) {
         for item in list {
-            try? FileManager.default.removeItem(at: item.url)
+            if useTrash {
+                do { try TrashStore.moveToTrash(item.url) } catch {
+                    alertMessage = error.localizedDescription
+                    showStatusAlert = true
+                }
+            } else {
+                try? FileManager.default.removeItem(at: item.url)
+            }
             selectedItems.remove(item.url)
             removeFavorite(path: relPath(item.url))
         }
@@ -1080,6 +1138,8 @@ struct WorkspaceView: View {
                 busyMessage = nil
                 loadItems()
                 Haptics.success()
+                NotificationHelper.notify(title: l10n.t("Extraction finished", "Распаковка завершена"),
+                                          body: "\(source.lastPathComponent) → \(destination.lastPathComponent) (\(count))")
                 alertMessage = l10n.t("Extracted \(count) items to “\(destination.lastPathComponent)”",
                                       "Распаковано элементов: \(count) → «\(destination.lastPathComponent)»")
                 showStatusAlert = true
@@ -1089,6 +1149,34 @@ struct WorkspaceView: View {
                 showStatusAlert = true
             }
         }
+    }
+    
+    // MARK: Recent files / paste
+    private func addRecent(_ url: URL) {
+        var list = recentRaw.split(separator: "\n").map(String.init)
+        let key = relPath(url)
+        list.removeAll { $0 == key }
+        list.insert(key, at: 0)
+        recentRaw = list.prefix(30).joined(separator: "\n")
+    }
+    
+    private func recentURLs() -> [URL] {
+        let root = WorkspaceView.rootDirectory()
+        return recentRaw.split(separator: "\n")
+            .map { root.appendingPathComponent(String($0.drop(while: { $0 == "/" }))) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+    
+    private func pasteAsFile() {
+        guard let text = UIPasteboard.general.string, !text.isEmpty else {
+            alertMessage = l10n.t("The clipboard has no text", "В буфере обмена нет текста")
+            showStatusAlert = true
+            return
+        }
+        let url = FileUtils.uniqueURL(in: currentDirectory, name: "clipboard.txt")
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+        Haptics.success()
+        loadItems()
     }
     
     // MARK: Favorites
@@ -1551,6 +1639,7 @@ struct VideoPlayerScreen: View {
     @AppStorage("mediaAutoplay") private var autoplay: Bool = true
     @State private var player: AVPlayer?
     @State private var unsupported = false
+    @State private var saveMessage: String?
     @State private var shareItems: ShareItems?
     
     var body: some View {
@@ -1579,7 +1668,16 @@ struct VideoPlayerScreen: View {
         .navigationTitle(fileURL.lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button {
+                    Task {
+                        let ok = await PhotosSaver.save(url: fileURL, isVideo: true)
+                        saveMessage = ok ? l10n.t("Saved to Photos", "Сохранено в Фото")
+                                         : l10n.t("Allow Photos access in Settings → Permissions", "Разреши доступ к Фото: Настройки → Разрешения")
+                    }
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }
                 Button { shareItems = ShareItems(urls: [fileURL]) } label: {
                     Image(systemName: "square.and.arrow.up")
                 }
@@ -1587,6 +1685,11 @@ struct VideoPlayerScreen: View {
         }
         .sheet(item: $shareItems) { share in
             ActivityView(items: share.urls)
+        }
+        .alert(l10n.infoTitle, isPresented: Binding(get: { saveMessage != nil }, set: { if !$0 { saveMessage = nil } })) {
+            Button(l10n.ok, role: .cancel) {}
+        } message: {
+            Text(saveMessage ?? "")
         }
         .task { await prepare() }
         .onDisappear {
@@ -2080,6 +2183,7 @@ struct ImageGalleryView: View {
     @AppStorage("slideshowInterval") private var slideshowInterval: Double = 3.0
     @State private var selection: Int
     @State private var slideshow = false
+    @State private var saveMessage: String?
     @State private var shareItems: ShareItems?
     
     init(urls: [URL], start: URL, l10n: L10n, accentColor: Color) {
@@ -2134,6 +2238,16 @@ struct ImageGalleryView: View {
                     }
                 }
                 Button {
+                    let url = urls[min(selection, urls.count - 1)]
+                    Task {
+                        let ok = await PhotosSaver.save(url: url, isVideo: false)
+                        saveMessage = ok ? l10n.t("Saved to Photos", "Сохранено в Фото")
+                                         : l10n.t("Allow Photos access in Settings → Permissions", "Разреши доступ к Фото: Настройки → Разрешения")
+                    }
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }
+                Button {
                     shareItems = ShareItems(urls: [urls[min(selection, urls.count - 1)]])
                 } label: {
                     Image(systemName: "square.and.arrow.up")
@@ -2142,6 +2256,11 @@ struct ImageGalleryView: View {
         }
         .sheet(item: $shareItems) { share in
             ActivityView(items: share.urls)
+        }
+        .alert(l10n.infoTitle, isPresented: Binding(get: { saveMessage != nil }, set: { if !$0 { saveMessage = nil } })) {
+            Button(l10n.ok, role: .cancel) {}
+        } message: {
+            Text(saveMessage ?? "")
         }
         .task(id: slideshow) {
             guard slideshow else { return }
@@ -2192,253 +2311,6 @@ struct PDFViewerScreen: View {
     }
 }
 
-// MARK: - 2. Sandbox Tools View
-struct SandboxTool: Identifiable {
-    let id: String
-    let title: String
-    let group: Int
-    let run: (String) -> String
-}
-
-enum SandboxToolbox {
-    static func hex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
-        bytes.map { String(format: "%02x", $0) }.joined()
-    }
-    
-    static func base64URLDecode(_ s: String) -> Data? {
-        var str = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while str.count % 4 != 0 { str += "=" }
-        return Data(base64Encoded: str)
-    }
-    
-    static func pretty(_ data: Data) -> String? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data),
-              let out = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) else { return nil }
-        return String(data: out, encoding: .utf8)
-    }
-    
-    static let all: [SandboxTool] = [
-        // Group 0 — Encode / decode
-        SandboxTool(id: "b64e", title: "Base64 Enc", group: 0) { Data($0.utf8).base64EncodedString() },
-        SandboxTool(id: "b64d", title: "Base64 Dec", group: 0) { input in
-            if let data = Data(base64Encoded: input.trimmingCharacters(in: .whitespacesAndNewlines)),
-               let str = String(data: data, encoding: .utf8) { return str }
-            return "Invalid Base64"
-        },
-        SandboxTool(id: "urle", title: "URL Encode", group: 0) { $0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "" },
-        SandboxTool(id: "urld", title: "URL Decode", group: 0) { $0.removingPercentEncoding ?? "Invalid URL encoding" },
-        SandboxTool(id: "hexe", title: "Hex Dump", group: 0) { Data($0.utf8).map { String(format: "%02X", $0) }.joined(separator: " ") },
-        SandboxTool(id: "hexd", title: "Hex → Text", group: 0) { input in
-            let clean = input.filter { $0.isHexDigit }
-            guard clean.count % 2 == 0, !clean.isEmpty else { return "Invalid hex" }
-            var bytes: [UInt8] = []
-            var idx = clean.startIndex
-            while idx < clean.endIndex {
-                let next = clean.index(idx, offsetBy: 2)
-                guard let b = UInt8(clean[idx..<next], radix: 16) else { return "Invalid hex" }
-                bytes.append(b)
-                idx = next
-            }
-            return String(decoding: bytes, as: UTF8.self)
-        },
-        SandboxTool(id: "bin", title: "Text → Binary", group: 0) { input in
-            Data(input.utf8).map { String($0, radix: 2).leftPad(8) }.joined(separator: " ")
-        },
-        SandboxTool(id: "htmle", title: "HTML Escape", group: 0) { input in
-            input.replacingOccurrences(of: "&", with: "&amp;")
-                .replacingOccurrences(of: "<", with: "&lt;")
-                .replacingOccurrences(of: ">", with: "&gt;")
-                .replacingOccurrences(of: "\"", with: "&quot;")
-                .replacingOccurrences(of: "'", with: "&#39;")
-        },
-        SandboxTool(id: "htmld", title: "HTML Unescape", group: 0) { input in
-            input.replacingOccurrences(of: "&lt;", with: "<")
-                .replacingOccurrences(of: "&gt;", with: ">")
-                .replacingOccurrences(of: "&quot;", with: "\"")
-                .replacingOccurrences(of: "&#39;", with: "'")
-                .replacingOccurrences(of: "&amp;", with: "&")
-        },
-        
-        // Group 1 — JSON / data
-        SandboxTool(id: "jsonp", title: "JSON Pretty", group: 1) { input in
-            if let data = input.data(using: .utf8), let str = SandboxToolbox.pretty(data) { return str }
-            return "Invalid JSON"
-        },
-        SandboxTool(id: "jsonm", title: "JSON Minify", group: 1) { input in
-            if let data = input.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data),
-               let out = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
-               let str = String(data: out, encoding: .utf8) { return str }
-            return "Invalid JSON"
-        },
-        SandboxTool(id: "jwt", title: "JWT Decode", group: 1) { input in
-            let parts = input.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".").map(String.init)
-            guard parts.count >= 2,
-                  let h = SandboxToolbox.base64URLDecode(parts[0]), let p = SandboxToolbox.base64URLDecode(parts[1]) else { return "Invalid JWT" }
-            return "HEADER:\n\(SandboxToolbox.pretty(h) ?? String(decoding: h, as: UTF8.self))\n\nPAYLOAD:\n\(SandboxToolbox.pretty(p) ?? String(decoding: p, as: UTF8.self))"
-        },
-        SandboxTool(id: "ts", title: "Timestamp ⇄ Date", group: 1) { input in
-            let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-            let iso = ISO8601DateFormatter()
-            if trimmed.isEmpty {
-                let now = Date()
-                return "\(Int(now.timeIntervalSince1970))\n\(iso.string(from: now))"
-            }
-            if let value = Double(trimmed) {
-                let seconds = value > 100_000_000_000 ? value / 1000 : value
-                return iso.string(from: Date(timeIntervalSince1970: seconds))
-            }
-            if let date = iso.date(from: trimmed) { return "\(Int(date.timeIntervalSince1970))" }
-            return "Use Unix time or ISO-8601 (2026-01-31T12:00:00Z)"
-        },
-        
-        // Group 2 — Hashes
-        SandboxTool(id: "md5", title: "MD5", group: 2) { SandboxToolbox.hex(Insecure.MD5.hash(data: Data($0.utf8))) },
-        SandboxTool(id: "sha1", title: "SHA-1", group: 2) { SandboxToolbox.hex(Insecure.SHA1.hash(data: Data($0.utf8))) },
-        SandboxTool(id: "sha256", title: "SHA-256", group: 2) { SandboxToolbox.hex(SHA256.hash(data: Data($0.utf8))) },
-        SandboxTool(id: "sha512", title: "SHA-512", group: 2) { SandboxToolbox.hex(SHA512.hash(data: Data($0.utf8))) },
-        
-        // Group 3 — Text
-        SandboxTool(id: "upper", title: "UPPERCASE", group: 3) { $0.uppercased() },
-        SandboxTool(id: "lower", title: "lowercase", group: 3) { $0.lowercased() },
-        SandboxTool(id: "cap", title: "Capitalize", group: 3) { $0.capitalized },
-        SandboxTool(id: "rev", title: "Reverse", group: 3) { String($0.reversed()) },
-        SandboxTool(id: "sort", title: "Sort Lines", group: 3) { input in
-            input.components(separatedBy: "\n").sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.joined(separator: "\n")
-        },
-        SandboxTool(id: "uniq", title: "Unique Lines", group: 3) { input in
-            var seen = Set<String>()
-            return input.components(separatedBy: "\n").filter { seen.insert($0).inserted }.joined(separator: "\n")
-        },
-        SandboxTool(id: "trim", title: "Trim Spaces", group: 3) { input in
-            input.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n")
-        },
-        SandboxTool(id: "count", title: "Count", group: 3) { input in
-            let words = input.split { $0.isWhitespace || $0.isNewline }.count
-            let lines = input.isEmpty ? 0 : input.components(separatedBy: "\n").count
-            return "Characters: \(input.count)\nWords: \(words)\nLines: \(lines)\nBytes (UTF-8): \(input.utf8.count)"
-        },
-        
-        // Group 4 — Generators
-        SandboxTool(id: "uuid", title: "UUID", group: 4) { _ in UUID().uuidString },
-        SandboxTool(id: "pass", title: "Password 20", group: 4) { _ in
-            let chars = Array("abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*-_=+")
-            return String((0..<20).map { _ in chars.randomElement()! })
-        },
-        SandboxTool(id: "rand", title: "Random 1–100", group: 4) { _ in String(Int.random(in: 1...100)) }
-    ]
-}
-
-private extension String {
-    func leftPad(_ length: Int) -> String {
-        count >= length ? self : String(repeating: "0", count: length - count) + self
-    }
-}
-
-struct SandboxToolsView: View {
-    let l10n: L10n
-    let accentColor: Color
-    
-    @Environment(\.appTheme) private var theme
-    
-    @State private var inputText = ""
-    @State private var outputText = ""
-    
-    private var groupTitles: [String] {
-        [l10n.t("Encode / Decode", "Кодирование"),
-         l10n.t("JSON & data", "JSON и данные"),
-         l10n.t("Hashes", "Хеши"),
-         l10n.t("Text", "Текст"),
-         l10n.t("Generators", "Генераторы")]
-    }
-    
-    var body: some View {
-        NavigationView {
-            Form {
-                themedInput
-                
-                ForEach(0..<groupTitles.count, id: \.self) { group in
-                    Section(header: Text(groupTitles[group])) {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
-                            ForEach(SandboxToolbox.all.filter { $0.group == group }) { tool in
-                                Button {
-                                    outputText = tool.run(inputText)
-                                    Haptics.tap()
-                                } label: {
-                                    Text(tool.title)
-                                        .font(.footnote.weight(.medium))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 9)
-                                        .background(accentColor.opacity(0.15))
-                                        .foregroundColor(accentColor)
-                                        .cornerRadius(9)
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .listRowBackground(theme.rowBackground)
-                }
-                
-                Section(header: Text(l10n.outputLabel)) {
-                    TextEditor(text: $outputText)
-                        .frame(height: 140)
-                        .font(.system(size: 13, design: .monospaced))
-                    
-                    HStack {
-                        Button(l10n.copyOutput) {
-                            UIPasteboard.general.string = outputText
-                            Haptics.success()
-                        }
-                        .foregroundColor(accentColor)
-                        .buttonStyle(.borderless)
-                        
-                        Spacer()
-                        
-                        Button(l10n.t("Use as input", "В ввод")) {
-                            inputText = outputText
-                            outputText = ""
-                        }
-                        .foregroundColor(accentColor)
-                        .buttonStyle(.borderless)
-                        
-                        Spacer()
-                        
-                        Button(l10n.clearAll, role: .destructive) {
-                            inputText = ""
-                            outputText = ""
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-                .listRowBackground(theme.rowBackground)
-            }
-            .themedScroll(theme)
-            .navigationTitle(l10n.sandboxTitle)
-        }
-        .navigationViewStyle(.stack)
-    }
-    
-    private var themedInput: some View {
-        Section(header: Text(l10n.inputLabel)) {
-            TextEditor(text: $inputText)
-                .frame(height: 110)
-                .font(.system(size: 13, design: .monospaced))
-                .autocapitalization(.none)
-            
-            Button(l10n.t("Paste from clipboard", "Вставить из буфера")) {
-                inputText = UIPasteboard.general.string ?? ""
-            }
-            .foregroundColor(accentColor)
-            .buttonStyle(.borderless)
-        }
-        .listRowBackground(theme.rowBackground)
-    }
-}
-
 // MARK: - 3. Settings View (with Language Switcher & Icon Presets)
 struct SettingsView: View {
     let l10n: L10n
@@ -2471,12 +2343,26 @@ struct SettingsView: View {
     @AppStorage("mediaAutoplay") private var mediaAutoplay: Bool = true
     @AppStorage("slideshowInterval") private var slideshowInterval: Double = 3.0
     
+    @AppStorage("appLockEnabled") private var appLockEnabled: Bool = false
+    @AppStorage("useTrash") private var useTrash: Bool = true
+    @AppStorage("trashRetentionDays") private var trashRetentionDays: Int = 30
+    @AppStorage("notifyOnExtract") private var notifyOnExtract: Bool = true
+    @State private var showPermissions = false
+    
     @State private var statusAlert = ""
     @State private var showAlert = false
     
     let iconPresets: [AppIconPreset] = [
         AppIconPreset(id: "Default", displayTitle: "Developer Tools", iconName: nil, assetFileName: nil, fallbackSymbol: "hammer.fill", fallbackColor: .purple),
-        AppIconPreset(id: "sideloadly", displayTitle: "White", iconName: "sideloadly", assetFileName: "sideloadly.png", fallbackSymbol: "arrow.down.app.fill", fallbackColor: .teal)
+        AppIconPreset(id: "settings", displayTitle: "Settings", iconName: "settings", assetFileName: "settings.webp", fallbackSymbol: "gearshape.fill", fallbackColor: .gray),
+        AppIconPreset(id: "safari", displayTitle: "Safari", iconName: "safari", assetFileName: "safari.jpg", fallbackSymbol: "safari.fill", fallbackColor: .blue),
+        AppIconPreset(id: "applemusic", displayTitle: "Music", iconName: "applemusic", assetFileName: "applemusic.webp", fallbackSymbol: "music.note", fallbackColor: .pink),
+        AppIconPreset(id: "spotify", displayTitle: "Spotify", iconName: "spotify", assetFileName: "spotify.jpg", fallbackSymbol: "waveform", fallbackColor: .green),
+        AppIconPreset(id: "ayugram", displayTitle: "AyuGram", iconName: "ayugram", assetFileName: "ayugram.png", fallbackSymbol: "paperplane.fill", fallbackColor: .cyan),
+        AppIconPreset(id: "TrollStore", displayTitle: "TrollStore", iconName: "TrollStore", assetFileName: "TrollStore.webp", fallbackSymbol: "shippingbox.fill", fallbackColor: .indigo),
+        AppIconPreset(id: "dopamine", displayTitle: "Dopamine", iconName: "dopamine", assetFileName: "dopamine.jpg", fallbackSymbol: "bolt.fill", fallbackColor: .orange),
+        AppIconPreset(id: "scarlet", displayTitle: "Scarlet", iconName: "scarlet", assetFileName: "scarlet.jpg", fallbackSymbol: "flame.fill", fallbackColor: .red),
+        AppIconPreset(id: "sideloadly", displayTitle: "Sideloadly", iconName: "sideloadly", assetFileName: "sideloadly.png", fallbackSymbol: "arrow.down.app.fill", fallbackColor: .teal)
     ]
     
     let accentOptions = ["purple", "blue", "green", "orange", "pink", "cyan", "custom"]
@@ -2659,6 +2545,42 @@ struct SettingsView: View {
                     Toggle(l10n.t("Haptic feedback", "Вибро-отклик"), isOn: $hapticsEnabled)
                 }
                 
+                // 8b. Security & permissions
+                themedSection(l10n.t("Security & permissions", "Безопасность и разрешения")) {
+                    Toggle(l10n.t("Lock app with Face ID / passcode", "Блокировка Face ID / паролем"), isOn: appLockBinding)
+                    Toggle(l10n.t("Notify when extraction finishes", "Уведомлять о завершении распаковки"), isOn: $notifyOnExtract)
+                    Button(l10n.t("Manage permissions", "Управление разрешениями")) { showPermissions = true }
+                }
+                
+                // 8c. Trash
+                themedSection(l10n.t("Trash", "Корзина")) {
+                    Toggle(l10n.t("Move deleted files to Trash", "Удалять файлы в корзину"), isOn: $useTrash)
+                    Picker(l10n.t("Empty automatically", "Очищать автоматически"), selection: $trashRetentionDays) {
+                        Text(l10n.t("Never", "Никогда")).tag(0)
+                        Text(l10n.t("After 7 days", "Через 7 дней")).tag(7)
+                        Text(l10n.t("After 14 days", "Через 14 дней")).tag(14)
+                        Text(l10n.t("After 30 days", "Через 30 дней")).tag(30)
+                    }
+                    NavigationLink(destination: TrashView(l10n: l10n, accentColor: accentColor)) {
+                        HStack {
+                            Label(l10n.t("Open Trash", "Открыть корзину"), systemImage: "trash")
+                            Spacer()
+                            Text(ByteCountFormatter.string(fromByteCount: TrashStore.totalSize(), countStyle: .file))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                
+                // 8d. Tools
+                themedSection(l10n.t("Tools", "Инструменты")) {
+                    NavigationLink(destination: StorageAnalyticsView(l10n: l10n, accentColor: accentColor)) {
+                        Label(l10n.t("Storage analytics", "Анализ хранилища"), systemImage: "chart.pie.fill")
+                    }
+                    NavigationLink(destination: DuplicateFinderView(l10n: l10n, accentColor: accentColor)) {
+                        Label(l10n.t("Find duplicate files", "Поиск дубликатов"), systemImage: "square.on.square")
+                    }
+                }
+                
                 // 9. Storage Management
                 themedSection(l10n.secStorage) {
                     HStack {
@@ -2689,9 +2611,20 @@ struct SettingsView: View {
                         showAlert = true
                     }
                 }
+                
+                // 10. About / Credits (moved here from its own tab)
+                themedSection(l10n.t("About", "О приложении")) {
+                    NavigationLink(destination: CreditsView(l10n: l10n, accentColor: accentColor)) {
+                        Label(l10n.creditsTitle, systemImage: "sparkles")
+                    }
+                }
             }
             .themedScroll(theme)
             .navigationTitle(l10n.settingsTitle)
+            .sheet(isPresented: $showPermissions) {
+                PermissionsView(l10n: l10n, accentColor: accentColor)
+                    .accentColor(accentColor)
+            }
             .alert(l10n.infoTitle, isPresented: $showAlert) {
                 Button(l10n.ok, role: .cancel) {}
             } message: {
@@ -2699,6 +2632,30 @@ struct SettingsView: View {
             }
         }
         .navigationViewStyle(.stack)
+    }
+    
+    private var appLockBinding: Binding<Bool> {
+        Binding(
+            get: { appLockEnabled },
+            set: { newValue in
+                if newValue {
+                    Task {
+                        let ok = await AppLock.authenticate(
+                            reason: l10n.t("Enable app lock", "Включить блокировку приложения"),
+                            allowIfUnavailable: false
+                        )
+                        if ok {
+                            appLockEnabled = true
+                        } else {
+                            statusAlert = l10n.t("Set up Face ID or a device passcode first.", "Сначала настрой Face ID или пароль устройства.")
+                            showAlert = true
+                        }
+                    }
+                } else {
+                    appLockEnabled = false
+                }
+            }
+        )
     }
     
     private var customAccentBinding: Binding<Color> {
@@ -2763,7 +2720,7 @@ struct CreditsView: View {
     let accentColor: Color
     
     var body: some View {
-        NavigationView {
+        Group {
             ScrollView {
                 VStack(spacing: 20) {
                     // Header Banner
@@ -2812,10 +2769,11 @@ struct CreditsView: View {
                         FeatureRow(icon: "globe", text: l10n.feature2, color: accentColor)
                         FeatureRow(icon: "archivebox.fill", text: l10n.feature3, color: accentColor)
                         FeatureRow(icon: "play.rectangle.fill", text: l10n.feature4, color: accentColor)
-                        FeatureRow(icon: "terminal.fill", text: l10n.feature5, color: accentColor)
                         FeatureRow(icon: "photo.on.rectangle.angled", text: l10n.t("Photo viewer: zoom, swipe, GIF, HEIC, WebP, slideshow", "Просмотр фото: зум, свайп, GIF, HEIC, WebP, слайдшоу"), color: accentColor)
                         FeatureRow(icon: "music.note.list", text: l10n.t("Audio player with playlist, shuffle, repeat, speed and lock-screen controls", "Аудиоплеер: плейлист, перемешивание, повтор, скорость, управление с экрана блокировки"), color: accentColor)
                         FeatureRow(icon: "shippingbox.fill", text: l10n.t("Open ZIP / IPA as archives, browse inside, preview and extract", "ZIP / IPA открываются как архивы: просмотр внутри, превью и распаковка"), color: accentColor)
+                        FeatureRow(icon: "trash.fill", text: l10n.t("Trash with restore, auto-empty and duplicate finder", "Корзина с восстановлением, автоочисткой и поиском дубликатов"), color: accentColor)
+                        FeatureRow(icon: "faceid", text: l10n.t("App lock with Face ID and storage analytics", "Блокировка Face ID и анализ хранилища"), color: accentColor)
                         FeatureRow(icon: "paintpalette.fill", text: l10n.t("10 interface themes and a custom accent color", "10 тем интерфейса и свой акцентный цвет"), color: accentColor)
                         FeatureRow(icon: "square.grid.2x2.fill", text: l10n.t("Grid with thumbnails, sorting, recursive search, favorites, move / copy / share", "Сетка с миниатюрами, сортировка, поиск, избранное, перемещение / копирование / отправка"), color: accentColor)
                     }
@@ -2849,7 +2807,6 @@ struct CreditsView: View {
             .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle(l10n.creditsTitle)
         }
-        .navigationViewStyle(.stack)
     }
 }
 
@@ -4045,6 +4002,8 @@ struct ArchiveBrowserView: View {
                 selected.removeAll()
                 onExtracted()
                 Haptics.success()
+                NotificationHelper.notify(title: l10n.t("Extraction finished", "Распаковка завершена"),
+                                          body: "\(zipURL.lastPathComponent) → \(destination.lastPathComponent) (\(count))")
                 message = l10n.t("Extracted \(count) items to “\(destination.lastPathComponent)”",
                                  "Распаковано элементов: \(count) → «\(destination.lastPathComponent)»")
             } catch {
@@ -4072,5 +4031,799 @@ struct ArchiveBrowserView: View {
                 message = error.localizedDescription
             }
         }
+    }
+}
+
+
+// MARK: - ======================= EXTENSIONS (v3) =======================
+
+// MARK: - Notifications
+enum NotificationHelper {
+    /// Local notification (only shown when the app is in the background, if the user allowed notifications).
+    static func notify(title: String, body: String) {
+        guard UserDefaults.standard.object(forKey: "notifyOnExtract") as? Bool ?? true else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger))
+        }
+    }
+}
+
+// MARK: - Save to Photos
+enum PhotosSaver {
+    static func save(url: URL, isVideo: Bool) async -> Bool {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { return false }
+        return await withCheckedContinuation { continuation in
+            PHPhotoLibrary.shared().performChanges({
+                if isVideo {
+                    _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                } else {
+                    _ = PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)
+                }
+            }) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+    }
+}
+
+// MARK: - App lock (Face ID / Touch ID / passcode)
+enum AppLock {
+    static func authenticate(reason: String, allowIfUnavailable: Bool) async -> Bool {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            return allowIfUnavailable
+        }
+        do {
+            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        } catch {
+            return false
+        }
+    }
+}
+
+struct LockView: View {
+    let l10n: L10n
+    let accentColor: Color
+    let onUnlock: () -> Void
+    @State private var attempting = false
+    
+    var body: some View {
+        ZStack {
+            Color(UIColor.systemBackground).ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 54))
+                    .foregroundColor(accentColor)
+                Text(l10n.t("Locked", "Приложение заблокировано"))
+                    .font(.title2.bold())
+                Button {
+                    Task { await unlock() }
+                } label: {
+                    Label(l10n.t("Unlock", "Разблокировать"), systemImage: "faceid")
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 12)
+                        .background(accentColor)
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
+                }
+            }
+        }
+        .task { await unlock() }
+    }
+    
+    private func unlock() async {
+        guard !attempting else { return }
+        attempting = true
+        let ok = await AppLock.authenticate(reason: l10n.t("Unlock Developer Tools", "Разблокировать приложение"), allowIfUnavailable: true)
+        attempting = false
+        if ok { onUnlock() }
+    }
+}
+
+// MARK: - Permissions screen (shown on first launch, also available in Settings)
+struct PermissionsView: View {
+    let l10n: L10n
+    let accentColor: Color
+    var isOnboarding = false
+    
+    @Environment(\.dismiss) private var dismiss
+    @State private var notif: UNAuthorizationStatus = .notDetermined
+    @State private var photos: PHAuthorizationStatus = .notDetermined
+    @State private var faceIDTested = false
+    
+    private enum PermState { case unknown, granted, denied }
+    
+    private var notifState: PermState {
+        switch notif {
+        case .authorized, .provisional, .ephemeral: return .granted
+        case .denied: return .denied
+        default: return .unknown
+        }
+    }
+    
+    private var photosState: PermState {
+        switch photos {
+        case .authorized, .limited: return .granted
+        case .denied, .restricted: return .denied
+        default: return .unknown
+        }
+    }
+    
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(spacing: 14) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 46))
+                        .foregroundColor(accentColor)
+                        .padding(.top, 20)
+                    Text(l10n.t("Permissions", "Разрешения"))
+                        .font(.title.bold())
+                    Text(l10n.t("Allow what you need. Everything is optional and can be changed later.",
+                                "Разреши то, что нужно. Всё необязательно, потом можно изменить."))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                    
+                    row(icon: "bell.badge.fill", color: .red,
+                        title: l10n.t("Notifications", "Уведомления"),
+                        text: l10n.t("Tell you when a big archive finishes extracting.", "Сообщать, когда большой архив распакован."),
+                        state: notifState) {
+                        await requestNotifications()
+                    }
+                    
+                    row(icon: "photo.fill.on.rectangle.fill", color: .teal,
+                        title: l10n.t("Photos (add only)", "Фото (только добавление)"),
+                        text: l10n.t("Save pictures and videos from the viewer to your library.", "Сохранять фото и видео из просмотрщика в галерею."),
+                        state: photosState) {
+                        await requestPhotos()
+                    }
+                    
+                    row(icon: "faceid", color: .green,
+                        title: l10n.t("Face ID / passcode", "Face ID / пароль"),
+                        text: l10n.t("Needed only if you turn on the app lock.", "Нужно, только если включишь блокировку приложения."),
+                        state: faceIDTested ? .granted : .unknown) {
+                        faceIDTested = await AppLock.authenticate(reason: l10n.t("Test Face ID", "Проверка Face ID"), allowIfUnavailable: false)
+                    }
+                    
+                    Button {
+                        Task {
+                            await requestNotifications()
+                            await requestPhotos()
+                        }
+                    } label: {
+                        Text(l10n.t("Allow all", "Разрешить всё"))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(accentColor.opacity(0.15))
+                            .foregroundColor(accentColor)
+                            .cornerRadius(12)
+                    }
+                    .padding(.top, 6)
+                    
+                    Button {
+                        dismiss()
+                    } label: {
+                        Text(isOnboarding ? l10n.t("Continue", "Продолжить") : l10n.done)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(accentColor)
+                            .foregroundColor(.white)
+                            .cornerRadius(12)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+            .navigationBarHidden(true)
+            .task { await refresh() }
+        }
+        .navigationViewStyle(.stack)
+    }
+    
+    private func row(icon: String, color: Color, title: String, text: String, state: PermState, action: @escaping () async -> Void) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundColor(.white)
+                .frame(width: 44, height: 44)
+                .background(color)
+                .cornerRadius(11)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                Text(text).font(.caption).foregroundColor(.secondary)
+            }
+            Spacer(minLength: 6)
+            switch state {
+            case .granted:
+                Image(systemName: "checkmark.circle.fill").foregroundColor(.green).font(.title3)
+            case .denied:
+                Button(l10n.t("Settings", "Настройки")) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+                .font(.footnote.bold())
+            case .unknown:
+                Button(l10n.t("Allow", "Разрешить")) {
+                    Task {
+                        await action()
+                        await refresh()
+                    }
+                }
+                .font(.footnote.bold())
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(accentColor.opacity(0.15))
+                .cornerRadius(9)
+            }
+        }
+        .padding(14)
+        .background(Color(UIColor.secondarySystemGroupedBackground))
+        .cornerRadius(16)
+    }
+    
+    private func requestNotifications() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        await refresh()
+    }
+    
+    private func requestPhotos() async {
+        _ = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        await refresh()
+    }
+    
+    private func refresh() async {
+        notif = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        photos = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+    }
+}
+
+// MARK: - Trash (recycle bin)
+struct TrashRecord: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let originalPath: String
+    let deletedAt: Date
+    let size: Int64
+    let isDirectory: Bool
+}
+
+enum TrashStore {
+    static var directory: URL {
+        let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Trash", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base
+    }
+    
+    private static var indexURL: URL { directory.appendingPathComponent("index.json") }
+    
+    static func payloadURL(_ rec: TrashRecord) -> URL {
+        directory.appendingPathComponent(rec.id, isDirectory: true).appendingPathComponent(rec.name)
+    }
+    
+    static func records() -> [TrashRecord] {
+        guard let data = try? Data(contentsOf: indexURL),
+              let list = try? JSONDecoder().decode([TrashRecord].self, from: data) else { return [] }
+        return list
+            .filter { FileManager.default.fileExists(atPath: payloadURL($0).path) }
+            .sorted { $0.deletedAt > $1.deletedAt }
+    }
+    
+    private static func save(_ list: [TrashRecord]) {
+        if let data = try? JSONEncoder().encode(list) {
+            try? data.write(to: indexURL, options: .atomic)
+        }
+    }
+    
+    static func moveToTrash(_ url: URL) throws {
+        let fm = FileManager.default
+        let id = UUID().uuidString
+        let folder = directory.appendingPathComponent(id, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+        let isDir = values?.isDirectory ?? false
+        let size = isDir ? FileUtils.folderStats(url).bytes : Int64(values?.fileSize ?? 0)
+        let root = WorkspaceView.rootDirectory().standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        let relative = path.hasPrefix(root) ? String(path.dropFirst(root.count)) : "/" + url.lastPathComponent
+        
+        try fm.moveItem(at: url, to: folder.appendingPathComponent(url.lastPathComponent))
+        var list = records()
+        list.append(TrashRecord(id: id, name: url.lastPathComponent, originalPath: relative, deletedAt: Date(), size: size, isDirectory: isDir))
+        save(list)
+    }
+    
+    @discardableResult
+    static func restore(_ rec: TrashRecord) throws -> URL {
+        let fm = FileManager.default
+        let root = WorkspaceView.rootDirectory()
+        let relParent = (rec.originalPath as NSString).deletingLastPathComponent
+        let trimmed = String(relParent.drop(while: { $0 == "/" }))
+        let parent = trimmed.isEmpty ? root : root.appendingPathComponent(trimmed, isDirectory: true)
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        let destination = FileUtils.uniqueURL(in: parent, name: rec.name)
+        try fm.moveItem(at: payloadURL(rec), to: destination)
+        remove(rec)
+        return destination
+    }
+    
+    static func delete(_ rec: TrashRecord) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(rec.id, isDirectory: true))
+        remove(rec)
+    }
+    
+    private static func remove(_ rec: TrashRecord) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(rec.id, isDirectory: true))
+        save(records().filter { $0.id != rec.id })
+    }
+    
+    static func empty() {
+        for rec in records() {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(rec.id, isDirectory: true))
+        }
+        save([])
+    }
+    
+    static func purgeOld(days: Int) {
+        guard days > 0 else { return }
+        let limit = Date().addingTimeInterval(-Double(days) * 86_400)
+        records().filter { $0.deletedAt < limit }.forEach { delete($0) }
+    }
+    
+    static func totalSize() -> Int64 {
+        records().reduce(0) { $0 + $1.size }
+    }
+}
+
+struct TrashView: View {
+    let l10n: L10n
+    let accentColor: Color
+    var showsDone = false
+    
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appTheme) private var theme
+    @AppStorage("trashRetentionDays") private var retentionDays: Int = 30
+    
+    @State private var records: [TrashRecord] = []
+    @State private var selected: TrashRecord?
+    @State private var showActions = false
+    @State private var showEmptyConfirm = false
+    @State private var message: String?
+    
+    var body: some View {
+        ZStack {
+            theme.background.ignoresSafeArea()
+            
+            if records.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "trash.slash")
+                        .font(.system(size: 50))
+                        .foregroundColor(.secondary)
+                    Text(l10n.t("Trash is empty", "Корзина пуста"))
+                        .font(.headline)
+                    Text(l10n.t("Deleted files wait here until you restore or remove them.", "Удалённые файлы лежат здесь, пока ты их не восстановишь или не удалишь."))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+            } else {
+                List {
+                    Section(footer: Text(footerText)) {
+                        ForEach(records) { rec in
+                            HStack(spacing: 12) {
+                                Image(systemName: rec.isDirectory ? "folder.fill" : "doc.fill")
+                                    .foregroundColor(rec.isDirectory ? .blue : .secondary)
+                                    .frame(width: 26)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(rec.name)
+                                        .font(.system(.body, design: .monospaced))
+                                        .lineLimit(1)
+                                    Text(rec.originalPath)
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                    HStack(spacing: 8) {
+                                        Text(ByteCountFormatter.string(fromByteCount: rec.size, countStyle: .file))
+                                        Text(rec.deletedAt, style: .relative)
+                                    }
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "ellipsis").font(.caption).foregroundColor(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                selected = rec
+                                showActions = true
+                            }
+                            .listRowBackground(theme.rowBackground)
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .themedScroll(theme)
+            }
+        }
+        .navigationTitle(l10n.t("Trash", "Корзина"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if showsDone {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(l10n.done) { dismiss() }
+                }
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(l10n.t("Empty", "Очистить"), role: .destructive) {
+                    showEmptyConfirm = true
+                }
+                .disabled(records.isEmpty)
+            }
+        }
+        .confirmationDialog(selected?.name ?? "", isPresented: $showActions, titleVisibility: .visible) {
+            Button(l10n.t("Restore", "Восстановить")) {
+                if let rec = selected {
+                    do {
+                        let url = try TrashStore.restore(rec)
+                        message = l10n.t("Restored to “\(url.lastPathComponent)”", "Восстановлено: «\(url.lastPathComponent)»")
+                        Haptics.success()
+                    } catch {
+                        message = error.localizedDescription
+                    }
+                    reload()
+                }
+            }
+            Button(l10n.t("Delete forever", "Удалить навсегда"), role: .destructive) {
+                if let rec = selected {
+                    TrashStore.delete(rec)
+                    reload()
+                }
+            }
+            Button(l10n.cancel, role: .cancel) {}
+        }
+        .alert(l10n.t("Empty Trash?", "Очистить корзину?"), isPresented: $showEmptyConfirm) {
+            Button(l10n.t("Empty", "Очистить"), role: .destructive) {
+                TrashStore.empty()
+                Haptics.success()
+                reload()
+            }
+            Button(l10n.cancel, role: .cancel) {}
+        } message: {
+            Text(l10n.t("This can't be undone.", "Это действие нельзя отменить."))
+        }
+        .alert(l10n.infoTitle, isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button(l10n.ok, role: .cancel) {}
+        } message: {
+            Text(message ?? "")
+        }
+        .onAppear(perform: reload)
+    }
+    
+    private var footerText: String {
+        let total = ByteCountFormatter.string(fromByteCount: records.reduce(0) { $0 + $1.size }, countStyle: .file)
+        let auto = retentionDays > 0
+            ? l10n.t("Auto-empty after \(retentionDays) days.", "Автоочистка через \(retentionDays) дн.")
+            : l10n.t("Auto-empty is off.", "Автоочистка выключена.")
+        return "\(records.count) • \(total). \(auto)"
+    }
+    
+    private func reload() {
+        records = TrashStore.records()
+    }
+}
+
+// MARK: - Storage analytics
+struct StorageRow: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    let color: Color
+    let count: Int
+    let bytes: Int64
+}
+
+struct StorageStats {
+    var rows: [StorageRow]
+    var total: Int64
+    var largest: [(url: URL, size: Int64)]
+}
+
+struct StorageAnalyticsView: View {
+    let l10n: L10n
+    let accentColor: Color
+    @Environment(\.appTheme) private var theme
+    @State private var stats: StorageStats?
+    
+    var body: some View {
+        List {
+            if let stats = stats {
+                Section(header: Text(l10n.t("By type", "По типам"))) {
+                    ForEach(stats.rows) { row in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Image(systemName: row.icon).foregroundColor(row.color).frame(width: 24)
+                                Text(row.title)
+                                Spacer()
+                                Text("\(row.count) • " + ByteCountFormatter.string(fromByteCount: row.bytes, countStyle: .file))
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            ProgressView(value: stats.total > 0 ? Double(row.bytes) / Double(stats.total) : 0)
+                                .tint(row.color)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    HStack {
+                        Text(l10n.t("Total", "Всего")).bold()
+                        Spacer()
+                        Text(ByteCountFormatter.string(fromByteCount: stats.total, countStyle: .file)).bold()
+                    }
+                }
+                .listRowBackground(theme.rowBackground)
+                
+                if !stats.largest.isEmpty {
+                    Section(header: Text(l10n.t("Largest files", "Самые большие файлы"))) {
+                        ForEach(stats.largest, id: \.url) { entry in
+                            HStack {
+                                Text(entry.url.lastPathComponent)
+                                    .font(.system(.footnote, design: .monospaced))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .listRowBackground(theme.rowBackground)
+                }
+                
+                Section {
+                    HStack {
+                        Label(l10n.t("Trash", "Корзина"), systemImage: "trash")
+                        Spacer()
+                        Text(ByteCountFormatter.string(fromByteCount: TrashStore.totalSize(), countStyle: .file))
+                            .foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Label(l10n.t("Free on device", "Свободно на устройстве"), systemImage: "internaldrive")
+                        Spacer()
+                        Text(FileUtils.freeDiskSpace()).foregroundColor(.secondary)
+                    }
+                }
+                .listRowBackground(theme.rowBackground)
+            } else {
+                HStack {
+                    Spacer()
+                    ProgressView()
+                    Spacer()
+                }
+                .listRowBackground(Color.clear)
+            }
+        }
+        .themedScroll(theme)
+        .navigationTitle(l10n.t("Storage analytics", "Анализ хранилища"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await compute() }
+    }
+    
+    private func compute() async {
+        let result = await Task.detached(priority: .userInitiated) { () -> StorageStats in
+            let root = WorkspaceView.rootDirectory()
+            var counts: [FileKind: Int] = [:]
+            var bytes: [FileKind: Int64] = [:]
+            var files: [(url: URL, size: Int64)] = []
+            var total: Int64 = 0
+            if let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey]) {
+                for case let url as URL in en {
+                    let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+                    if v?.isDirectory == true { continue }
+                    let size = Int64(v?.fileSize ?? 0)
+                    let kind = FileTypes.kind(forExtension: url.pathExtension)
+                    counts[kind, default: 0] += 1
+                    bytes[kind, default: 0] += size
+                    total += size
+                    files.append((url, size))
+                }
+            }
+            let meta: [(FileKind, String, String, Color)] = [
+                (.image, "Photos|Фото", "photo.fill", .teal),
+                (.video, "Videos|Видео", "film.fill", .orange),
+                (.audio, "Audio|Аудио", "music.note", .pink),
+                (.archive, "Archives|Архивы", "archivebox.fill", .yellow),
+                (.pdf, "PDF|PDF", "doc.richtext.fill", .red),
+                (.html, "Web|Веб", "globe", .purple),
+                (.text, "Text & code|Текст и код", "doc.text.fill", .blue)
+            ]
+            let rows = meta.compactMap { entry -> StorageRow? in
+                let c = counts[entry.0] ?? 0
+                guard c > 0 else { return nil }
+                return StorageRow(id: "\(entry.0)", title: entry.1, icon: entry.2, color: entry.3, count: c, bytes: bytes[entry.0] ?? 0)
+            }
+            let top = files.sorted { $0.size > $1.size }.prefix(10).map { $0 }
+            return StorageStats(rows: rows, total: total, largest: top)
+        }.value
+        
+        // Pick the right language for the row titles
+        let localized = result.rows.map { row -> StorageRow in
+            let parts = row.title.components(separatedBy: "|")
+            let title = parts.count == 2 ? (l10n.isRu ? parts[1] : parts[0]) : row.title
+            return StorageRow(id: row.id, title: title, icon: row.icon, color: row.color, count: row.count, bytes: row.bytes)
+        }
+        stats = StorageStats(rows: localized, total: result.total, largest: result.largest)
+    }
+}
+
+// MARK: - Duplicate finder
+struct DuplicateFinderView: View {
+    let l10n: L10n
+    let accentColor: Color
+    @Environment(\.appTheme) private var theme
+    
+    @State private var groups: [[URL]] = []
+    @State private var selected: Set<URL> = []
+    @State private var scanning = false
+    @State private var scanned = false
+    @State private var message: String?
+    
+    var body: some View {
+        List {
+            if scanning {
+                HStack {
+                    Spacer()
+                    ProgressView()
+                    Text(l10n.t("Scanning…", "Сканирование…")).foregroundColor(.secondary)
+                    Spacer()
+                }
+                .listRowBackground(Color.clear)
+            } else if scanned && groups.isEmpty {
+                Text(l10n.t("No duplicate files found 🎉", "Дубликатов не найдено 🎉"))
+                    .foregroundColor(.secondary)
+                    .listRowBackground(theme.rowBackground)
+            } else if !scanned {
+                Text(l10n.t("Finds identical files (same content) in your Workspace. Selected copies are moved to the Trash.",
+                            "Ищет одинаковые файлы (по содержимому) в Workspace. Выбранные копии уходят в корзину."))
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .listRowBackground(theme.rowBackground)
+            }
+            
+            ForEach(groups.indices, id: \.self) { index in
+                Section(header: Text(header(for: groups[index]))) {
+                    ForEach(groups[index], id: \.self) { url in
+                        Button {
+                            if selected.contains(url) { selected.remove(url) } else { selected.insert(url) }
+                            Haptics.select()
+                        } label: {
+                            HStack {
+                                Image(systemName: selected.contains(url) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundColor(selected.contains(url) ? .red : .secondary)
+                                Text(relative(url))
+                                    .font(.system(.footnote, design: .monospaced))
+                                    .foregroundColor(.primary)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                }
+                .listRowBackground(theme.rowBackground)
+            }
+        }
+        .themedScroll(theme)
+        .navigationTitle(l10n.t("Duplicates", "Дубликаты"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button(scanned ? l10n.t("Rescan", "Заново") : l10n.t("Scan", "Сканировать")) {
+                    Task { await scan() }
+                }
+                .disabled(scanning)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !selected.isEmpty {
+                Button {
+                    trashSelected()
+                } label: {
+                    Label(l10n.t("Move \(selected.count) to Trash", "В корзину: \(selected.count)"), systemImage: "trash")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color.red)
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                }
+                .background(.ultraThinMaterial)
+            }
+        }
+        .alert(l10n.infoTitle, isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button(l10n.ok, role: .cancel) {}
+        } message: {
+            Text(message ?? "")
+        }
+    }
+    
+    private func header(for group: [URL]) -> String {
+        let size = (try? group[0].resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return "\(group.count) × " + ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+    }
+    
+    private func relative(_ url: URL) -> String {
+        let root = WorkspaceView.rootDirectory().standardizedFileURL.path
+        let path = url.standardizedFileURL.path
+        return path.hasPrefix(root) ? String(path.dropFirst(root.count + 1)) : path
+    }
+    
+    private func scan() async {
+        scanning = true
+        selected.removeAll()
+        let found = await Task.detached(priority: .userInitiated) { () -> [[URL]] in
+            let root = WorkspaceView.rootDirectory()
+            var bySize: [Int: [URL]] = [:]
+            if let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey]) {
+                for case let url as URL in en {
+                    let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+                    if v?.isDirectory == true { continue }
+                    let size = v?.fileSize ?? 0
+                    if size > 0 { bySize[size, default: []].append(url) }
+                }
+            }
+            var result: [[URL]] = []
+            for (_, urls) in bySize where urls.count > 1 {
+                var byHash: [String: [URL]] = [:]
+                for url in urls {
+                    if let hash = FileUtils.sha256(of: url) { byHash[hash, default: []].append(url) }
+                }
+                for (_, same) in byHash where same.count > 1 {
+                    result.append(same.sorted { $0.path < $1.path })
+                }
+            }
+            let sizeOf: ([URL]) -> Int = { (try? $0[0].resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+            return result.sorted { sizeOf($0) > sizeOf($1) }
+        }.value
+        groups = found
+        // Keep the first copy of every group, pre-select the rest
+        for group in found { group.dropFirst().forEach { selected.insert($0) } }
+        scanning = false
+        scanned = true
+    }
+    
+    private func trashSelected() {
+        var failed = 0
+        for url in selected {
+            do { try TrashStore.moveToTrash(url) } catch { failed += 1 }
+        }
+        let moved = selected.count - failed
+        groups = groups
+            .map { $0.filter { FileManager.default.fileExists(atPath: $0.path) } }
+            .filter { $0.count > 1 }
+        selected.removeAll()
+        Haptics.success()
+        message = l10n.t("Moved \(moved) files to the Trash", "Перенесено в корзину файлов: \(moved)")
+    }
+}
+
+extension FileUtils {
+    static func sha256(of url: URL) -> String? {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+        var hasher = SHA256()
+        while let chunk = try? fh.read(upToCount: 1 << 20), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
