@@ -8,7 +8,6 @@ import PDFKit
 import CryptoKit
 import Compression
 import ImageIO
-import UserNotifications
 import Photos
 import LocalAuthentication
 
@@ -129,15 +128,6 @@ struct WorkspaceItem: Identifiable, Hashable {
     }
 }
 
-struct AppIconPreset: Identifiable {
-    let id: String
-    let displayTitle: String
-    let iconName: String?
-    let assetFileName: String?
-    let fallbackSymbol: String
-    let fallbackColor: Color
-}
-
 // MARK: - Main ContentView
 struct ContentView: View {
     // Language (Default English: "en")
@@ -145,7 +135,6 @@ struct ContentView: View {
     
     // Appearance & Identity
     @AppStorage("appTitle") private var appTitle: String = "Developer Tools"
-    @AppStorage("selectedIcon") private var selectedIcon: String = "Default"
     @AppStorage("colorSchemePref") private var colorSchemePref: String = "dark"
     @AppStorage("accentColorName") private var accentColorName: String = "purple"
     @AppStorage("accentHex") private var accentHex: String = "#A855F7"
@@ -1138,8 +1127,6 @@ struct WorkspaceView: View {
                 busyMessage = nil
                 loadItems()
                 Haptics.success()
-                NotificationHelper.notify(title: l10n.t("Extraction finished", "Распаковка завершена"),
-                                          body: "\(source.lastPathComponent) → \(destination.lastPathComponent) (\(count))")
                 alertMessage = l10n.t("Extracted \(count) items to “\(destination.lastPathComponent)”",
                                       "Распаковано элементов: \(count) → «\(destination.lastPathComponent)»")
                 showStatusAlert = true
@@ -2317,8 +2304,6 @@ struct SettingsView: View {
     let accentColor: Color
     
     @AppStorage("appLanguage") private var appLanguage: String = "en"
-    @AppStorage("appTitle") private var appTitle: String = "Developer Tools"
-    @AppStorage("selectedIcon") private var selectedIcon: String = "Default"
     @AppStorage("colorSchemePref") private var colorSchemePref: String = "dark"
     @AppStorage("accentColorName") private var accentColorName: String = "purple"
     
@@ -2346,24 +2331,10 @@ struct SettingsView: View {
     @AppStorage("appLockEnabled") private var appLockEnabled: Bool = false
     @AppStorage("useTrash") private var useTrash: Bool = true
     @AppStorage("trashRetentionDays") private var trashRetentionDays: Int = 30
-    @AppStorage("notifyOnExtract") private var notifyOnExtract: Bool = true
     @State private var showPermissions = false
     
     @State private var statusAlert = ""
     @State private var showAlert = false
-    
-    let iconPresets: [AppIconPreset] = [
-        AppIconPreset(id: "Default", displayTitle: "Developer Tools", iconName: nil, assetFileName: nil, fallbackSymbol: "hammer.fill", fallbackColor: .purple),
-        AppIconPreset(id: "settings", displayTitle: "Settings", iconName: "settings", assetFileName: "settings.webp", fallbackSymbol: "gearshape.fill", fallbackColor: .gray),
-        AppIconPreset(id: "safari", displayTitle: "Safari", iconName: "safari", assetFileName: "safari.jpg", fallbackSymbol: "safari.fill", fallbackColor: .blue),
-        AppIconPreset(id: "applemusic", displayTitle: "Music", iconName: "applemusic", assetFileName: "applemusic.webp", fallbackSymbol: "music.note", fallbackColor: .pink),
-        AppIconPreset(id: "spotify", displayTitle: "Spotify", iconName: "spotify", assetFileName: "spotify.jpg", fallbackSymbol: "waveform", fallbackColor: .green),
-        AppIconPreset(id: "ayugram", displayTitle: "AyuGram", iconName: "ayugram", assetFileName: "ayugram.png", fallbackSymbol: "paperplane.fill", fallbackColor: .cyan),
-        AppIconPreset(id: "TrollStore", displayTitle: "TrollStore", iconName: "TrollStore", assetFileName: "TrollStore.webp", fallbackSymbol: "shippingbox.fill", fallbackColor: .indigo),
-        AppIconPreset(id: "dopamine", displayTitle: "Dopamine", iconName: "dopamine", assetFileName: "dopamine.jpg", fallbackSymbol: "bolt.fill", fallbackColor: .orange),
-        AppIconPreset(id: "scarlet", displayTitle: "Scarlet", iconName: "scarlet", assetFileName: "scarlet.jpg", fallbackSymbol: "flame.fill", fallbackColor: .red),
-        AppIconPreset(id: "sideloadly", displayTitle: "Sideloadly", iconName: "sideloadly", assetFileName: "sideloadly.png", fallbackSymbol: "arrow.down.app.fill", fallbackColor: .teal)
-    ]
     
     let accentOptions = ["purple", "blue", "green", "orange", "pink", "cyan", "custom"]
     
@@ -2377,53 +2348,6 @@ struct SettingsView: View {
                         Text("Русский").tag("ru")
                     }
                     .pickerStyle(.segmented)
-                }
-                
-                // 2. App Icon & Title Presets
-                themedSection(l10n.secAppIcon) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 76))], spacing: 12) {
-                        ForEach(iconPresets) { preset in
-                            Button(action: {
-                                applyIconPreset(preset)
-                            }) {
-                                VStack(spacing: 6) {
-                                    ZStack {
-                                        if let img = loadAssetThumbnail(preset.assetFileName) {
-                                            Image(uiImage: img)
-                                                .resizable()
-                                                .scaledToFill()
-                                                .frame(width: 54, height: 54)
-                                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 12)
-                                                .fill(preset.fallbackColor.opacity(0.25))
-                                                .frame(width: 54, height: 54)
-                                                .overlay(
-                                                    Image(systemName: preset.fallbackSymbol)
-                                                        .font(.title2)
-                                                        .foregroundColor(preset.fallbackColor)
-                                                )
-                                        }
-                                    }
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .stroke(selectedIcon == preset.id ? accentColor : Color.clear, lineWidth: 2.5)
-                                    )
-                                    
-                                    Text(preset.displayTitle)
-                                        .font(.caption2)
-                                        .lineLimit(1)
-                                        .foregroundColor(.primary)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 6)
-                    
-                    Button(l10n.resetIconBtn, role: .destructive) {
-                        applyIconPreset(iconPresets[0])
-                    }
                 }
                 
                 // 3. Appearance (theme presets + custom accent)
@@ -2548,7 +2472,6 @@ struct SettingsView: View {
                 // 8b. Security & permissions
                 themedSection(l10n.t("Security & permissions", "Безопасность и разрешения")) {
                     Toggle(l10n.t("Lock app with Face ID / passcode", "Блокировка Face ID / паролем"), isOn: appLockBinding)
-                    Toggle(l10n.t("Notify when extraction finishes", "Уведомлять о завершении распаковки"), isOn: $notifyOnExtract)
                     Button(l10n.t("Manage permissions", "Управление разрешениями")) { showPermissions = true }
                 }
                 
@@ -2671,30 +2594,6 @@ struct SettingsView: View {
             content()
         }
         .listRowBackground(theme.rowBackground)
-    }
-    
-    private func applyIconPreset(_ preset: AppIconPreset) {
-        selectedIcon = preset.id
-        appTitle = preset.displayTitle
-        
-        guard UIApplication.shared.supportsAlternateIcons else { return }
-        UIApplication.shared.setAlternateIconName(preset.iconName) { error in
-            if let error = error {
-                statusAlert = error.localizedDescription
-                showAlert = true
-            }
-        }
-    }
-    
-    private func loadAssetThumbnail(_ fileName: String?) -> UIImage? {
-        guard let fileName = fileName else { return nil }
-        let base = (fileName as NSString).deletingPathExtension
-        let ext = (fileName as NSString).pathExtension
-        if let path = Bundle.main.path(forResource: base, ofType: ext, inDirectory: "assets") ??
-                      Bundle.main.path(forResource: base, ofType: ext) {
-            return UIImage(contentsOfFile: path)
-        }
-        return UIImage(named: base)
     }
     
     private func calculateWorkspaceSize() -> String {
@@ -4002,8 +3901,6 @@ struct ArchiveBrowserView: View {
                 selected.removeAll()
                 onExtracted()
                 Haptics.success()
-                NotificationHelper.notify(title: l10n.t("Extraction finished", "Распаковка завершена"),
-                                          body: "\(zipURL.lastPathComponent) → \(destination.lastPathComponent) (\(count))")
                 message = l10n.t("Extracted \(count) items to “\(destination.lastPathComponent)”",
                                  "Распаковано элементов: \(count) → «\(destination.lastPathComponent)»")
             } catch {
@@ -4036,24 +3933,6 @@ struct ArchiveBrowserView: View {
 
 
 // MARK: - ======================= EXTENSIONS (v3) =======================
-
-// MARK: - Notifications
-enum NotificationHelper {
-    /// Local notification (only shown when the app is in the background, if the user allowed notifications).
-    static func notify(title: String, body: String) {
-        guard UserDefaults.standard.object(forKey: "notifyOnExtract") as? Bool ?? true else { return }
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
-            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            content.sound = .default
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
-            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger))
-        }
-    }
-}
 
 // MARK: - Save to Photos
 enum PhotosSaver {
@@ -4136,19 +4015,10 @@ struct PermissionsView: View {
     var isOnboarding = false
     
     @Environment(\.dismiss) private var dismiss
-    @State private var notif: UNAuthorizationStatus = .notDetermined
     @State private var photos: PHAuthorizationStatus = .notDetermined
     @State private var faceIDTested = false
     
     private enum PermState { case unknown, granted, denied }
-    
-    private var notifState: PermState {
-        switch notif {
-        case .authorized, .provisional, .ephemeral: return .granted
-        case .denied: return .denied
-        default: return .unknown
-        }
-    }
     
     private var photosState: PermState {
         switch photos {
@@ -4175,13 +4045,6 @@ struct PermissionsView: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
                     
-                    row(icon: "bell.badge.fill", color: .red,
-                        title: l10n.t("Notifications", "Уведомления"),
-                        text: l10n.t("Tell you when a big archive finishes extracting.", "Сообщать, когда большой архив распакован."),
-                        state: notifState) {
-                        await requestNotifications()
-                    }
-                    
                     row(icon: "photo.fill.on.rectangle.fill", color: .teal,
                         title: l10n.t("Photos (add only)", "Фото (только добавление)"),
                         text: l10n.t("Save pictures and videos from the viewer to your library.", "Сохранять фото и видео из просмотрщика в галерею."),
@@ -4198,7 +4061,6 @@ struct PermissionsView: View {
                     
                     Button {
                         Task {
-                            await requestNotifications()
                             await requestPhotos()
                         }
                     } label: {
@@ -4271,18 +4133,12 @@ struct PermissionsView: View {
         .cornerRadius(16)
     }
     
-    private func requestNotifications() async {
-        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-        await refresh()
-    }
-    
     private func requestPhotos() async {
         _ = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         await refresh()
     }
     
     private func refresh() async {
-        notif = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
         photos = PHPhotoLibrary.authorizationStatus(for: .addOnly)
     }
 }
