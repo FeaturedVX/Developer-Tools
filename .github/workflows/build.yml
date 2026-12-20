@@ -5,12 +5,17 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Prepare AppIcon
         run: |
@@ -48,6 +53,17 @@ jobs:
       - name: Generate Xcode Project
         run: xcodegen generate
 
+      - name: Read version from project.yml
+        id: ver
+        run: |
+          VER=$(grep -E '^\s*MARKETING_VERSION:' project.yml | head -1 | sed -E 's/.*MARKETING_VERSION:[[:space:]]*"?([^"]*)"?.*/\1/' | tr -d '"')
+          BLD=$(grep -E '^\s*CURRENT_PROJECT_VERSION:' project.yml | head -1 | sed -E 's/.*CURRENT_PROJECT_VERSION:[[:space:]]*"?([^"]*)"?.*/\1/' | tr -d '"')
+          if [ -z "$VER" ]; then VER="1.0.0"; fi
+          if [ -z "$BLD" ]; then BLD="1"; fi
+          echo "version=$VER" >> $GITHUB_OUTPUT
+          echo "build=$BLD" >> $GITHUB_OUTPUT
+          echo "Detected version: $VER ($BLD)"
+
       - name: Build App
         run: |
           xcodebuild -project DeveloperTools.xcodeproj \
@@ -56,6 +72,8 @@ jobs:
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -derivedDataPath build \
+            MARKETING_VERSION="${{ steps.ver.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.ver.outputs.build }}" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
@@ -71,3 +89,17 @@ jobs:
         with:
           name: DeveloperTools-IPA
           path: DeveloperTools.ipa
+
+      - name: Create / Update Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Latest Build"
+          body: |
+            Automatic build from commit `${{ github.sha }}`
+            Version: **${{ steps.ver.outputs.version }}** (build ${{ steps.ver.outputs.build }})
+            Branch: `${{ github.ref_name }}`
+          files: DeveloperTools.ipa
+          draft: false
+          prerelease: false
+          make_latest: true
